@@ -45,6 +45,23 @@ public class HttpDnsRoutesTest {
                 ServiceRegion.resolve("US"), response("untrusted.example", "80")));
     }
 
+    @Test public void resolvesObservedIntlOverseasBackendForOtherRegion() throws Exception {
+        var target = HttpDnsRoutes.deviceTarget(ServiceRegion.resolve("OTHER"),
+                response(HttpDnsRoutes.INTL_BACKEND, "80"));
+        assertEquals("https://shortintl.push.heytapmobile.com/api/push/device/register/v2",
+                target.endpoint().toString());
+        assertEquals(HttpDnsRoutes.US_KEY, target.hostHeader());
+        for (String host : new String[]{"shortintl.push.heytapmobile.com.evil.example",
+                "https://shortintl.push.heytapmobile.com", "shortintl.push.heytapmobi.com"}) {
+            assertThrows(IllegalArgumentException.class, () -> HttpDnsRoutes.deviceTarget(
+                    ServiceRegion.resolve("OTHER"), response(host, "80")));
+        }
+        for (String port : new String[]{"\"80\"", "80.0", "true", "0", "443"}) {
+            assertThrows(IllegalArgumentException.class, () -> HttpDnsRoutes.deviceTarget(
+                    ServiceRegion.resolve("OTHER"), response(HttpDnsRoutes.INTL_BACKEND, port)));
+        }
+    }
+
     @Test public void overseasLongRouteUsesRegionKeyAndPublicLiteralValidation() throws Exception {
         String routes = "{\"long-push.heytapmobile.com\":[{\"ip\":\"44.193.194.191\","
                 + "\"port\":443}]}";

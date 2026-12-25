@@ -10,6 +10,7 @@ import org.json.JSONObject;
 final class HttpDnsRoutes {
     static final String US_KEY = "short-push.heytapmobile.com";
     static final String US_BACKEND = "push-short-us.heytapmobile.com";
+    static final String INTL_BACKEND = "shortintl.push.heytapmobile.com";
     static final String CN_KEY = "short.push.heytapmobi.com";
     static final String CN_LONG_KEY = "long.push.heytapmobi.com";
 
@@ -112,7 +113,8 @@ final class HttpDnsRoutes {
                     || route.getInt("port") != 80) continue;
             Object value = route.opt("ip");
             if (!(value instanceof String backend)
-                    || !backend.matches("push-short-[a-z0-9-]{1,63}\\.heytapmobile\\.com"))
+                    || (!INTL_BACKEND.equals(backend)
+                    && !backend.matches("push-short-[a-z0-9-]{1,63}\\.heytapmobile\\.com")))
                 continue;
             return new RouteTarget(new URL("https://" + backend
                     + "/api/push/device/register/v2"), region.shortHost);
