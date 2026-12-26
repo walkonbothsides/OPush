@@ -30,7 +30,7 @@ final class DeviceEnrollment {
         var report = context.getSharedPreferences(reportName, 0);
         String result = "DEVICE_ENROLLMENT_FAILED", stage = "NATIVE", failure = "none", reason = "";
         int status = 0, serverCode = Integer.MIN_VALUE;
-        boolean sent = false;
+        boolean[] sent = {false};
         HttpURLConnection connection = null;
         byte[] body = null;
         Map<String, String> fields = null;
@@ -48,14 +48,14 @@ final class DeviceEnrollment {
             finally { status = discovery.status; }
             stage = "DEVICE_POST";
             status = 0;
-            connection = (HttpURLConnection) target.endpoint().openConnection(Proxy.NO_PROXY);
-            PushHttp.configure(connection);
             body = DeviceEnrollmentForm.encode(fields);
-            connection.setRequestMethod("POST"); connection.setDoOutput(true);
-            connection.setRequestProperty("Host", target.hostHeader());
-            connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
-            connection.setFixedLengthStreamingMode(body.length);
-            try (var output = connection.getOutputStream()) { sent = true; output.write(body); }
+            connection = PushHttp.postForm(
+                    target.endpoint(),
+                    target.hostHeader(),
+                    target.fallbackIp(),
+                    body,
+                    url -> (HttpURLConnection) url.openConnection(Proxy.NO_PROXY),
+                    () -> sent[0] = true);
             status = connection.getResponseCode();
             stage = "DEVICE_RESPONSE";
             var input = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
@@ -93,7 +93,7 @@ final class DeviceEnrollment {
             report.edit().putString("result", result).putString("stage", stage).putString("failure_class", failure)
                     .putString("failure_reason", reason)
                     .putInt("http_status", status).putInt("server_code", serverCode)
-                    .putBoolean("post_body_write_started", sent).putBoolean("original_dex_loaded", false).commit();
+                    .putBoolean("post_body_write_started", sent[0]).putBoolean("original_dex_loaded", false).commit();
         }
         return result;
     }

@@ -100,13 +100,8 @@ final class GenericAppRegistration {
                     body = AppRegistrationForm.encodeForSend(fields, request.getString("appSecret"),
                             System.currentTimeMillis());
                     stage = "REGISTER_POST";
-                    connection = connections.open(endpoint);
-                    PushHttp.configure(connection);
-                    connection.setRequestMethod("POST"); connection.setDoOutput(true);
-                    connection.setRequestProperty("Host", target.hostHeader());
-                    connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
-                    connection.setFixedLengthStreamingMode(body.length);
-                    try (java.io.OutputStream output = connection.getOutputStream()) { output.write(body); }
+                    connection = PushHttp.postForm(
+                            endpoint, target.hostHeader(), target.fallbackIp(), body, connections, null);
                     int status = connection.getResponseCode();
                     httpStatus = status; stage = "REGISTER_RESPONSE";
                     InputStream input = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
@@ -163,14 +158,8 @@ final class GenericAppRegistration {
             URL endpoint = new URL(target.endpoint(), "/api/push/client/unregister");
             body = AppRegistrationForm.encodeForSend(fields, request.getString("appSecret"),
                     System.currentTimeMillis());
-            connection = connections.open(endpoint);
-            PushHttp.configure(connection);
-            connection.setRequestMethod("POST");
-            connection.setDoOutput(true);
-            connection.setRequestProperty("Host", target.hostHeader());
-            connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
-            connection.setFixedLengthStreamingMode(body.length);
-            try (var out = connection.getOutputStream()) { out.write(body); }
+            connection = PushHttp.postForm(
+                    endpoint, target.hostHeader(), target.fallbackIp(), body, connections, null);
             int status = connection.getResponseCode();
             if (status != 200) throw new IllegalStateException("HTTP");
             JSONObject response = new JSONObject(PushHttp.read(connection.getInputStream()));

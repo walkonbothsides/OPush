@@ -87,4 +87,20 @@ public class HttpDnsRoutesTest {
         assertThrows(IllegalArgumentException.class, () -> HttpDnsRoutes.cnDeviceEndpoint(
                 oversized));
     }
+
+    @Test public void keepsFirstValidCnFallbackIpAndLeavesOverseasNull() throws Exception {
+        String routes = "{\"" + HttpDnsRoutes.CN_KEY + "\":[{\"ip\":\"127.0.0.1\",\"port\":80},"
+                + "{\"ip\":\"::1\",\"port\":80},{\"ip\":\"44.193.194.191\",\"port\":80},"
+                + "{\"ip\":\"117.133.184.209\",\"port\":80}]}";
+        var cn = HttpDnsRoutes.deviceTarget(ServiceRegion.resolve("CN"), routes);
+        assertEquals("https://short.push.heytapmobi.com/api/push/device/register/v2",
+                cn.endpoint().toString());
+        assertEquals(HttpDnsRoutes.CN_KEY, cn.hostHeader());
+        assertEquals("44.193.194.191", cn.fallbackIp());
+        assertNull(HttpDnsRoutes.cnTarget().fallbackIp());
+        assertNull(HttpDnsRoutes.deviceTarget(ServiceRegion.resolve("US"),
+                response(HttpDnsRoutes.US_BACKEND, "80")).fallbackIp());
+        assertNull(HttpDnsRoutes.deviceTarget(ServiceRegion.resolve("OTHER"),
+                response("push-short-sg.heytapmobile.com", "80")).fallbackIp());
+    }
 }

@@ -13,7 +13,11 @@ final class HttpDnsRoutes {
     static final String CN_KEY = "short.push.heytapmobi.com";
     static final String CN_LONG_KEY = "long.push.heytapmobi.com";
 
-    record RouteTarget(URL endpoint, String hostHeader) {}
+    record RouteTarget(URL endpoint, String hostHeader, String fallbackIp) {
+        RouteTarget(URL endpoint, String hostHeader) {
+            this(endpoint, hostHeader, null);
+        }
+    }
 
     static java.net.InetSocketAddress cnLongEndpoint(String response) throws JSONException {
         JSONArray routes = new JSONObject(response).getJSONArray(CN_LONG_KEY);
@@ -62,7 +66,7 @@ final class HttpDnsRoutes {
         } catch (java.net.UnknownHostException impossible) { throw new IllegalArgumentException(); }
     }
 
-    static URL cnDeviceEndpoint(String response) throws JSONException, MalformedURLException {
+    static String cnDeviceFallbackIp(String response) throws JSONException {
         JSONArray routes = new JSONObject(response).getJSONArray(CN_KEY);
         if (routes.length() == 0 || routes.length() > 64)
             throw new IllegalArgumentException("SHORT_ROUTE_COUNT");
@@ -72,11 +76,16 @@ final class HttpDnsRoutes {
                     || !(route.opt("port") instanceof Integer)
                     || route.getInt("port") != 80 || !isPublicIpv4Literal(address))
                 continue;
-            // The fixed hostname is the transport target; DNS answers remain free to change.
-            // System TLS still validates the official certificate and hostname.
-            return cnTarget().endpoint();
+            return address;
         }
         throw new IllegalArgumentException("SHORT_ROUTE_UNAVAILABLE");
+    }
+
+    static URL cnDeviceEndpoint(String response) throws JSONException, MalformedURLException {
+        cnDeviceFallbackIp(response);
+        // The fixed hostname is the transport target; DNS answers remain free to change.
+        // System TLS still validates the official certificate and hostname.
+        return cnTarget().endpoint();
     }
 
     private static boolean isPublicIpv4Literal(String address) {
@@ -100,8 +109,8 @@ final class HttpDnsRoutes {
     static RouteTarget deviceTarget(ServiceRegion region, String response)
             throws JSONException, MalformedURLException {
         if (region.family == ServiceRegion.Family.CN) {
-            URL endpoint = cnDeviceEndpoint(response);
-            return new RouteTarget(endpoint, CN_KEY);
+            String fallbackIp = cnDeviceFallbackIp(response);
+            return new RouteTarget(cnTarget().endpoint(), CN_KEY, fallbackIp);
         }
         JSONArray routes = new JSONObject(response).getJSONArray(region.shortHost);
         if (routes.length() == 0 || routes.length() > 64)
