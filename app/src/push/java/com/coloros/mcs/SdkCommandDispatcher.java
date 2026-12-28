@@ -15,11 +15,18 @@ final class SdkCommandDispatcher {
     static void enqueue(Context context, Bundle input, int caller) {
         Bundle copy = input == null ? null : new Bundle(input);
         try { WORKER.execute(() -> { try { handle(context, copy, caller); } finally { if (copy != null) copy.clear(); } }); }
-        catch (java.util.concurrent.RejectedExecutionException busy) { if (copy != null) copy.clear(); }
+        catch (java.util.concurrent.RejectedExecutionException busy) {
+            if (copy != null) copy.clear();
+            // The queued request was never validated. Report saturation without
+            // falsely attributing any untrusted package name or exposing extras.
+            ServiceEventLog.recordDiagnostic(context, "SDK_COMMAND_REJECTED", "",
+                    "ENQUEUE_COMMAND", "QUEUE_FULL", "none");
+        }
     }
     static void handle(Context c, Bundle input, int caller) {
         SdkRequest request = null;
         boolean authorized = false;
+        String attributed = "";
         try {
             if ("release".equals(BuildConfig.BUILD_TYPE) && !c.getSharedPreferences("release_service", 0).getBoolean("enabled", true)) return;
             if (CommandPolicy.parse(input.get("type")) == 12291) {
@@ -28,11 +35,21 @@ final class SdkCommandDispatcher {
             }
             request = new SdkRequest(input);
             request.verifyCaller(c, caller);
+            if (caller >= 0) attributed = request.app;
             if (caller < 0 && !acceptsStartedServiceRegistration(request.command))
                 throw new SecurityException("UNVERIFIED_STARTED_SERVICE");
-            if (request.command == 12289) { ProviderPlatform.register(c, new Bundle(request.fields)); return; }
+            if (request.command == 12289) {
+                if (caller >= 0) {
+                    ClientRegistrationStore.noteVerifiedSubmission(c, request.app, request.mini);
+                    ServiceEventLog.recordDiagnostic(c, "SDK_REGISTRATION_VERIFIED", request.app,
+                            "BINDER", "CALLER_UID_VERIFIED", "none");
+                }
+                ProviderPlatform.register(c, new Bundle(request.fields), caller);
+                return;
+            }
             ClientRegistrationStore.authorize(c, request, caller);
             authorized = true;
+            attributed = request.app;
             var state = ClientRegistrationStore.state(c, request.app, request.mini);
             var edit = state.edit();
             String content = "";
@@ -64,10 +81,10 @@ final class SdkCommandDispatcher {
             c.getSharedPreferences("sdk_command_result", 0).edit().putInt("command", request.command)
                     .putString("result", "ACCEPTED").remove("failure_class").apply();
         } catch (Exception | LinkageError failure) {
-            if (request != null && (authorized || !(failure instanceof SecurityException)))
+            if (request != null && (authorized || !attributed.isEmpty() && !(failure instanceof SecurityException)))
                 SdkCommandCallback.deliver(c, request.fields, 12287,
                         failure instanceof UnsupportedOperationException ? 1001 : 1002, "SDK_COMMAND_FAILED");
-            ServiceEventLog.recordDiagnostic(c, "SDK_COMMAND_REJECTED", request == null ? "" : request.app,
+            ServiceEventLog.recordDiagnostic(c, "SDK_COMMAND_REJECTED", attributed,
                     authorized ? "EXECUTE_COMMAND" : "AUTHORIZE_COMMAND", "REJECTED",
                     ServiceEventLog.exceptionType(failure));
             c.getSharedPreferences("sdk_command_result", 0).edit()

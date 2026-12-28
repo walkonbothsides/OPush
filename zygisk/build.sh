@@ -168,13 +168,13 @@ if [[ "$SKIP_BUILD" != "true" ]]; then
 fi
 
 read_cargo_version() {
-    sed -nE 's/^version[[:space:]]*=[[:space:]]*"([^"]+)"/\1/p' \
+    sed -nE 's/^version[[:space:]]*=[[:space:]]*"([^"]+)"[[:space:]]*$/\1/p' \
         "$PROJECT_ROOT/module/Cargo.toml" | head -n1
 }
 
 read_module_prop_value() {
     local key="$1"
-    sed -nE "s/^${key}=(.*)/\1/p" "$PROJECT_ROOT/magisk/module.prop" | head -n1
+    sed -nE -e 's/\r$//' -e "s/^${key}=(.*)$/\1/p" "$PROJECT_ROOT/magisk/module.prop" | head -n1
 }
 
 VERSION_NAME="${opush_zygisk_VERSION_NAME:-$(read_cargo_version)}"

@@ -5,3 +5,4 @@ version=v1.0.15
 versionCode=10015
 author=walkonbothsides
 description=OPlus/OPPO property compatibility mask
+updateJson=https://github.com/walkonbothsides/OPush/releases/latest/download/OPush-Zygisk-update.json

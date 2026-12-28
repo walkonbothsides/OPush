@@ -29,7 +29,8 @@ import android.widget.TextView;
 final class ReleaseSettings {
     enum Page {
         HOME("设置"), SERVICE("设备与权限"), DEVICE("设备登记"), ICONS("通知图标"),
-        LIBRARY("图标库"), APPEARANCE("外观"), ADVANCED("高级设置"), ABOUT("关于");
+        LIBRARY("图标库"), APPEARANCE("外观"), ADVANCED("高级设置"), ABOUT("关于"),
+        FORWARDING("通知转发");
 
         final String title;
 
@@ -40,7 +41,7 @@ final class ReleaseSettings {
         int depth() {
             return switch (this) {
                 case HOME -> 0;
-                case ICONS, SERVICE, APPEARANCE, ADVANCED, ABOUT -> 1;
+                case ICONS, SERVICE, APPEARANCE, ADVANCED, ABOUT, FORWARDING -> 1;
                 case LIBRARY, DEVICE -> 2;
             };
         }
@@ -70,6 +71,8 @@ final class ReleaseSettings {
     private final ReleaseUi ui;
     private final Host host;
     private final ReleaseIconPreview iconPreview;
+    private final ReleaseForwardingSettings forwarding;
+    private final ReleaseUpdateDialog updateDialog;
     private final java.util.concurrent.Executor rootWorker;
     private final ZygiskTargetManager.RootRunner moduleRoot;
     private ZygiskTargetManager.RootAccess rootAccess;
@@ -108,6 +111,8 @@ final class ReleaseSettings {
         this.ui = ui;
         this.host = host;
         this.iconPreview = iconPreview;
+        this.forwarding = new ReleaseForwardingSettings(activity, ui, host::toast);
+        this.updateDialog = new ReleaseUpdateDialog(activity, ui, ReleaseUpdateCoordinator.shared(), host::toast);
         this.rootWorker = rootWorker;
         this.moduleRoot = moduleRoot;
     }
@@ -131,6 +136,7 @@ final class ReleaseSettings {
             case APPEARANCE -> appearance(content);
             case ADVANCED -> advanced(state, content);
             case ABOUT -> about(content);
+            case FORWARDING -> forwarding.render(content);
         }
     }
 
@@ -150,15 +156,17 @@ final class ReleaseSettings {
     }
 
     private record HomeValues(boolean serviceEnabled, int restricted, boolean enrolled,
-            NotificationIconCatalog.Mode iconMode) {}
+            NotificationIconCatalog.Mode iconMode, String forwardingStatus) {}
 
     private HomeValues homeValues(ReleaseDashboardState state) {
         return new HomeValues(state.serviceEnabled,
                 (state.batteryExempt ? 0 : 1) + (state.notificationsEnabled ? 0 : 1),
-                state.deviceEnrolled, NotificationIconCatalog.mode(activity));
+                state.deviceEnrolled, NotificationIconCatalog.mode(activity),
+                forwarding.homeStatus());
     }
 
     boolean refreshHome(ReleaseDashboardState state, LinearLayout content) {
+        if (page == Page.HOME) updateDialog.refresh();
         return page == Page.HOME && homeContent == content && content.getChildCount() > 0
                 && homeValues(state).equals(renderedHomeValues);
     }
@@ -180,6 +188,12 @@ final class ReleaseSettings {
         content.addView(service, ui.matchWrap());
         content.addView(ui.gap(12));
 
+        var forwardingCard = homeCard();
+        forwardingCard.addView(homeLink(Page.FORWARDING, R.drawable.ic_client_send,
+                renderedHomeValues.forwardingStatus()));
+        content.addView(forwardingCard, ui.matchWrap());
+        content.addView(ui.gap(12));
+
         var categories = homeCard();
         categories.addView(homeLink(Page.ICONS, R.drawable.ic_settings_notification,
                 renderedHomeValues.iconMode().label));
@@ -188,8 +202,45 @@ final class ReleaseSettings {
         categories.addView(ui.divider());
         categories.addView(homeLink(Page.ADVANCED, R.drawable.ic_settings_gear, null));
         categories.addView(ui.divider());
+        categories.addView(updateLink());
+        categories.addView(ui.divider());
         categories.addView(homeLink(Page.ABOUT, R.drawable.ic_settings_info, null));
         content.addView(categories, ui.matchWrap());
+    }
+
+    boolean refreshForwarding(LinearLayout content) {
+        return page == Page.FORWARDING && forwarding.refresh(content);
+    }
+
+    private LinearLayout updateLink() {
+        var trailing = ui.horizontal();
+        trailing.setBaselineAligned(false);
+        var value = ui.text("", 12, ui.MUTED, ui.regular);
+        trailing.addView(value);
+        trailing.addView(ui.gap(6));
+        var arrow = new ImageView(activity);
+        arrow.setImageResource(R.drawable.ic_expand_more);
+        arrow.setColorFilter(ui.MUTED);
+        arrow.setRotation(-90f);
+        trailing.addView(arrow, new LinearLayout.LayoutParams(ui.dp(18), ui.dp(18)));
+        trailing.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        var row = ui.settingRow("检查更新", null, trailing, false);
+        row.setMinimumHeight(ui.dp(56));
+        row.setContentDescription("检查更新");
+        row.setFocusable(true);
+        addSymbol(row, R.drawable.ic_client_refresh);
+        updateDialog.bindRow(row, value);
+        return row;
+    }
+
+    int savedUpdateUi() { return updateDialog.savedUiMode(); }
+
+    void restoreUpdateUi(int mode) { updateDialog.restoreUi(mode); }
+
+    void leaveUpdatePage() { updateDialog.detach(); }
+
+    void leaveForwardingPage() {
+        forwarding.clear();
     }
 
     private LinearLayout homeLink(Page target, int icon, String value) {

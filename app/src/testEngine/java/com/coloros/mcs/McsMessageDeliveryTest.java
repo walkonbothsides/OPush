@@ -130,6 +130,29 @@ public class McsMessageDeliveryTest {
                 .put("mcs_version", new JSONObject().put(base.getPackageName(), new JSONObject().put("app_version_code", mcsMin))).toString();
     }
 
+    @Test public void forwardingSinkReceivesOnlyDurablyCommittedFreshNotification() throws Exception {
+        var forwarded = new ArrayList<String>();
+        NotificationForwarding.Sink sink = (c, app, title, body) -> {
+            assertEquals(1, c.getSharedPreferences(CnNotificationReceipt.STATE, 0).getInt("cursor", -1));
+            forwarded.add(app + ":" + body);
+        };
+        byte[] batch = push(1, "1", notification(APP, "", "synthetic forward", 44, false, false));
+        assertTrue(CnNotificationReceipt.receivePlaintext(context, batch, -1, sink).posted);
+        assertEquals(List.of(APP + ":synthetic forward"), forwarded);
+        assertFalse(CnNotificationReceipt.receivePlaintext(context, batch, -1, sink).posted);
+        assertEquals(1, forwarded.size());
+        assertFalse(CnNotificationReceipt.receivePlaintext(context,
+                push(2, "4", data(OTHER, "", 4, "", null, false)), 1, sink).posted);
+        assertFalse(CnNotificationReceipt.receivePlaintext(context,
+                push(3, "6", revoke(APP, "", 44, "", 1)), 2, sink).posted);
+        assertEquals(1, forwarded.size());
+        var result = CnNotificationReceipt.receivePlaintext(context,
+                push(4, "1", notification(APP, "", "synthetic failure", 45, false, false)), 3,
+                (c, app, title, body) -> { throw new IllegalStateException("synthetic forwarding failure"); });
+        assertTrue(result.posted);
+        assertEquals(4, result.cursor);
+    }
+
     @Test public void ordinaryPushRemainsNotificationEvenWhenAppIsForeground() throws Exception {
         foreground(APP);
         var result = receive(1, "1", notification(APP, "", "正文", 0, false, false));

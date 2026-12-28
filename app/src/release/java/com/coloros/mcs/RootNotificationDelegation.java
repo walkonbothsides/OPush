@@ -14,6 +14,11 @@ import java.util.concurrent.TimeUnit;
 
 /** Optional setup: delegate at registration, each managed channel only on its first notification. */
 public final class RootNotificationDelegation {
+    static String signer(Context context, String target) throws Exception {
+        return NotificationDelegateCommand.signer(context.getPackageManager().getPackageInfo(
+                target, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES));
+    }
+
     static final String STATE = "root_notification_delegation";
     private static final java.util.concurrent.ScheduledExecutorService WORKER = Executors.newSingleThreadScheduledExecutor();
     private static final long[] RETRY_DELAYS = {30_000, 120_000, 600_000};
@@ -80,14 +85,17 @@ public final class RootNotificationDelegation {
         if (kind == null || !enabled(context)) return false;
         try {
             if (!eligible(context, target)) return false;
+            if (!ClientRegistrationStore.verifyInstalled(context, target, "")) return false;
             verifiedProviderUid(context);
             String base = ClientRegistrationStore.key(target);
             var state = context.getSharedPreferences(STATE, Context.MODE_PRIVATE);
             if (!"CONFIGURED".equals(state.getString(channelKey(base, target, channel, kind) + ".status", "")))
                 return false;
             int uid = context.getPackageManager().getApplicationInfo(target, 0).uid;
-            String identity = uid + ":" + NotificationDelegateCommand.signer(context, target);
+            String identity = uid + ":" + signer(context, target);
             if (!identity.equals(state.getString(base + ".identity", ""))) return false;
+            if (state.getBoolean(base + ".identity_require_verified_install", false)
+                    && !ClientRegistrationStore.verifiedRegistrationForCurrentInstall(context, target)) return false;
             NotificationManager manager = context.getSystemService(NotificationManager.class);
             if (!manager.canNotifyAsPackage(target)) return false;
             var targetManager = context.createPackageContext(target, 0).getSystemService(NotificationManager.class);
@@ -178,10 +186,10 @@ public final class RootNotificationDelegation {
                     stage = "VERIFY_TARGET_UID";
                     int uid = context.getPackageManager().getApplicationInfo(target, 0).uid;
                     stage = "VERIFY_TARGET_SIGNER";
-                    String signer = NotificationDelegateCommand.signer(context, target);
+                    String signer = signer(context, target);
                     stage = "REVOKE_DELEGATE";
                     diagnostic = !pinned.equals(uid + ":" + signer)
-                            ? NotificationDelegationResult.of("IDENTITY_CHANGED", "VERIFY_IDENTITY")
+                            ? NotificationDelegationResult.of(identityMismatch(pinned, uid, signer), "VERIFY_IDENTITY")
                             : NotificationDelegationResult.parse(runner.run(revocationCommand(
                                     context.getApplicationInfo().sourceDir, target, uid, providerUid, signer)));
                 } catch (Exception | LinkageError failure) {
@@ -209,6 +217,36 @@ public final class RootNotificationDelegation {
                 .putString("last_status", failed ? "REVOKE_FAILED" : "DISABLED").commit())
             throw new IllegalStateException("REVOKE_STATE_COMMIT");
         ServiceEventLog.record(context, failed ? "DELEGATE_REVOKE_FAILED" : "DELEGATE_REVOKED");
+    }
+
+    /** Classifies a rejected pin without logging UID, signer, or any credential. Signer changes
+     * take precedence over UID changes; malformed saved/current identity is never trusted. */
+    private static String identityMismatch(String pinned, int uid, String verifiedSigner) {
+        if (pinned == null || verifiedSigner == null || uid < 10000
+                || !verifiedSigner.matches("[0-9a-f]{64}(,[0-9a-f]{64})*"))
+            return "IDENTITY_CHANGED";
+        int split = pinned.indexOf(':');
+        if (split <= 0) return "IDENTITY_CHANGED";
+        String priorSigner = pinned.substring(split + 1);
+        if (!priorSigner.matches("[0-9a-f]{64}(,[0-9a-f]{64})*")) return "IDENTITY_CHANGED";
+        int priorUid;
+        try { priorUid = Integer.parseInt(pinned.substring(0, split)); }
+        catch (NumberFormatException malformed) { return "IDENTITY_CHANGED"; }
+        if (priorUid < 10000 || !Integer.toString(priorUid).equals(pinned.substring(0, split)))
+            return "IDENTITY_CHANGED";
+        if (!priorSigner.equals(verifiedSigner)) return "SIGNER_CHANGED";
+        if (priorUid != uid) return "UID_MISMATCH";
+        return "IDENTITY_CHANGED";
+    }
+
+    private static boolean verifiedCurrentInstall(Context context, String target, int uid, String signer) {
+        try {
+            return enabled(context)
+                    && ClientRegistrationStore.verifiedRegistrationForCurrentInstall(context, target)
+                    && context.getPackageManager().getApplicationInfo(target, 0).uid == uid
+                    && signer.equals(signer(context, target))
+                    && ClientRegistrationStore.verifiedRegistrationForCurrentInstall(context, target);
+        } catch (Exception | LinkageError unavailable) { return false; }
     }
 
     private static int verifiedProviderUid(Context context) throws android.content.pm.PackageManager.NameNotFoundException {
@@ -294,14 +332,55 @@ public final class RootNotificationDelegation {
             stage = "VERIFY_TARGET_UID";
             int uid = context.getPackageManager().getApplicationInfo(target, 0).uid;
             stage = "VERIFY_TARGET_SIGNER";
-            String signer = NotificationDelegateCommand.signer(context, target);
+            try {
+                if (!ClientRegistrationStore.verifyInstalled(context, target, "")) return;
+            } catch (SecurityException changedSigner) {
+                record(context, base, key, NotificationDelegationResult.of("SIGNER_CHANGED", stage), target);
+                return;
+            }
+            String signer = signer(context, target);
             stage = "PIN_IDENTITY";
             String identity = uid + ":" + signer;
             String pinned = state.getString(key + ".identity", "");
+            boolean repin = false;
+            boolean proofRequired = state.getBoolean(key + ".identity_require_verified_install", false);
             if (!pinned.isEmpty() && !pinned.equals(identity)) {
-                record(context, base, key, NotificationDelegationResult.of("IDENTITY_CHANGED", stage), target); return;
+                String mismatch = identityMismatch(pinned, uid, signer);
+                // A stale accepted flag is not authorization to change the pinned delegate.
+                // Only a fresh authenticated registration for this exact install may recover
+                // the already-enabled same-signer UID change. Never recover signer changes.
+                if (!"UID_MISMATCH".equals(mismatch)
+                        || !verifiedCurrentInstall(context, target, uid, signer)) {
+                    record(context, base, key, NotificationDelegationResult.of(mismatch, stage), target);
+                    return;
+                }
+                repin = true;
+                proofRequired = true;
             }
-            if (!state.edit().putString(key + ".identity", identity).putString(key + ".target", target).commit()) {
+            if (proofRequired && !verifiedCurrentInstall(context, target, uid, signer)) {
+                record(context, base, key, NotificationDelegationResult.of("IDENTITY_CHANGED", stage), target);
+                return;
+            }
+            if (!enabled(context)) return;
+            var pinEdit = state.edit().putString(key + ".identity", identity).putString(key + ".target", target);
+            if (repin) {
+                pinEdit.putBoolean(key + ".identity_require_verified_install", true);
+                // Clear only this target's old grant/channel cache and scheduled retry records.
+                // No previous-install ready state is carried across the identity boundary.
+                for (String name : state.getAll().keySet())
+                    if (name.startsWith(base + ".channel.") || name.startsWith(base + ".revoke.")
+                            || Set.of(base + ".status", base + ".stage", base + ".error_type",
+                                    base + ".updated_at", base + ".exit_code", base + ".attempt_count",
+                                    base + ".last_attempt_at", base + ".next_retry_at",
+                                    base + ".environment", base + ".latest_key", base + ".latest_status",
+                                    base + ".revoke_status").contains(name))
+                        pinEdit.remove(name);
+            } else if (proofRequired && "IDENTITY_CHANGED".equals(state.getString(base + ".status", ""))
+                    && "PIN_IDENTITY".equals(state.getString(base + ".stage", ""))) {
+                // A previously missing installation proof may be freshly authenticated later.
+                pinEdit.putString(base + ".status", "PENDING");
+            }
+            if (!pinEdit.commit()) {
                 record(context, base, key, NotificationDelegationResult.of("STATE_WRITE_FAILED", stage), target);
                 return;
             }
@@ -352,6 +431,10 @@ public final class RootNotificationDelegation {
             }
             record(context, base, key, NotificationDelegationResult.of("CONFIGURING", "START_SU"), target);
             stage = "WAIT_HELPER";
+            if (proofRequired && !verifiedCurrentInstall(context, target, uid, signer)) {
+                record(context, base, key, NotificationDelegationResult.of("IDENTITY_CHANGED", "PIN_IDENTITY"), target);
+                return;
+            }
             NotificationDelegationResult result = NotificationDelegationResult.parse(runner.run(command));
             if ("CONFIGURED".equals(result.status())) {
                 stage = "VERIFY_PROVIDER_GRANT";

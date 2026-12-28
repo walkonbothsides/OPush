@@ -155,8 +155,13 @@ public final class ReleaseActivity extends Activity {
             if (selectedTab == TAB_LOGS)
                 logs.page = ReleaseLogs.Page.valueOf(state.getString("logs_page", "HOME"));
             if (selectedTab == TAB_SETTINGS) {
+                String savedPage = state.getString("settings_page", ReleaseSettings.Page.HOME.name());
+                // Older two-page forwarding builds may have been stopped on their channel detail.
                 settings.page = ReleaseSettings.Page.valueOf(
-                        state.getString("settings_page", ReleaseSettings.Page.HOME.name()));
+                        "FORWARDING_CHANNEL".equals(savedPage) ? ReleaseSettings.Page.FORWARDING.name()
+                                : "UPDATES".equals(savedPage) ? ReleaseSettings.Page.HOME.name() : savedPage);
+                if (settings.page == ReleaseSettings.Page.HOME)
+                    settings.restoreUpdateUi(state.getInt("update_ui", 0));
                 returnToStatusRegion = settings.page == ReleaseSettings.Page.ADVANCED
                         && state.getBoolean("return_to_status_region", false);
                 if (returnToStatusRegion) statusRegionScroll = state.getInt("status_region_scroll");
@@ -408,7 +413,8 @@ public final class ReleaseActivity extends Activity {
         if (!navigating && selectedTab == TAB_SETTINGS && dashboard != null
                 && (settings.refreshHome(dashboard, content)
                 || settings.refreshRegion(dashboard, content)
-                || settings.refreshIcons(dashboard, content))) return;
+                || settings.refreshIcons(dashboard, content)
+                || settings.refreshForwarding(content))) return;
         int position = scroll.getScrollY();
         if (!navigating && selectedTab == TAB_APPS && selectedClientScope == null
                 && dashboard != null && appSearch != null && appSearch.getParent() == content.getChildAt(0)) {
@@ -567,6 +573,8 @@ public final class ReleaseActivity extends Activity {
         if (selectedTab == tab) return;
         returnToStatusRegion = false;
         statusRegionScroll = 0;
+        settings.leaveForwardingPage();
+        settings.leaveUpdatePage();
         if (selectedTab == TAB_LOGS) {
             logs.detach();
             logs.page = ReleaseLogs.Page.HOME;
@@ -1228,6 +1236,39 @@ public final class ReleaseActivity extends Activity {
             card.addView(ui.gap(12));
         }
         addRegistrationId(card, client.registrationId());
+        card.addView(ui.muted("接收入口：" + SupportedPushApps.callbackCapability(this, client.app()).description),
+                ui.matchWrap());
+        long submittedAt = ClientRegistrationStore.lastVerifiedRegistrationSubmissionAt(this, client.app(), client.mini());
+        if (submittedAt > 0) {
+            String date = java.text.DateFormat.getDateTimeInstance().format(new java.util.Date(submittedAt));
+            card.addView(ui.muted("最近已验证注册请求：" + date + "（不等于云端接受）"), ui.matchWrap());
+        }
+        String callback = ClientRegistrationStore.callbackStatus(this, client.app(), client.mini());
+        if (client.accepted() || client.reregisterRequested() || submittedAt > 0 || !callback.isEmpty()) {
+            String label = switch (callback) {
+                case "CALLBACK_DISPATCHED" -> "已提交 Android 投递请求（不代表 SDK 已收到）";
+                case "CALLBACK_DISPATCH_FAILED" -> "投递失败（查看诊断）";
+                case "CALLBACK_PENDING" -> "待投递";
+                default -> "暂无记录（已登记不代表回调已投递）";
+            };
+            card.addView(ui.muted((client.reregisterRequested() && client.accepted()
+                    ? "保留旧登记的注册回调：" : "注册回调：") + label), ui.matchWrap());
+        }
+        if (client.reregisterRequested()) {
+            long requestedAt = 0;
+            try {
+                requestedAt = ClientRegistrationStore.state(this, client.app(), client.mini())
+                        .getLong("reregister_requested_at", 0);
+            } catch (Exception ignored) {
+                // Older records may lack a request timestamp.
+            }
+            String pending = requestedAt > 0 && submittedAt < requestedAt
+                    ? "已记录重注册请求，此次请求尚无已验证的 SDK 提交。"
+                    : "已记录重注册请求，仍需确认实际 SDK 提交及后续结果。";
+            card.addView(ui.muted(pending
+                    + "如未发起，请在系统应用信息中强行停止目标应用，再手动打开并启用其推送功能。"),
+                    ui.matchWrap());
+        }
         var reregister = clientAction(card, "注销后重新注册", R.drawable.ic_client_refresh);
         reregister.setOnClickListener(view -> requestClientReregistration(client));
         content.addView(card, ui.matchWrap());
@@ -1290,6 +1331,8 @@ public final class ReleaseActivity extends Activity {
         state.putInt("app_list_scroll", appListScroll);
         state.putString("logs_page", logs.page.name());
         state.putString("settings_page", settings.page.name());
+        if (selectedTab == TAB_SETTINGS && settings.page == ReleaseSettings.Page.HOME)
+            state.putInt("update_ui", settings.savedUpdateUi());
         if (returnToStatusRegion) {
             state.putBoolean("return_to_status_region", true);
             state.putInt("status_region_scroll", statusRegionScroll);
@@ -1467,6 +1510,8 @@ public final class ReleaseActivity extends Activity {
             return;
         }
         int direction = page.depth() >= settings.page.depth() ? 1 : -1;
+        if (settings.page == ReleaseSettings.Page.FORWARDING) settings.leaveForwardingPage();
+        if (settings.page == ReleaseSettings.Page.HOME) settings.leaveUpdatePage();
         settings.discardRegionPicker();
         settings.page = page;
         replacePage(direction, 0, false);
@@ -1630,16 +1675,22 @@ public final class ReleaseActivity extends Activity {
 
     private void requestClientReregistration(ReleaseDashboardState.Client client) {
         var surface = ReleaseDialog.create(this, ui, "注销后重新注册？",
-                "将重新打开应用；应用再次发起注册时，先向云端注销旧登记，"
-                        + "确认成功后再提交新注册。不会提前清除现有登记，也不会清除应用自身数据。");
+                "只记录重注册请求并尝试打开应用，不代表 SDK 已提交注册。"
+                        + (android.os.Build.VERSION.SDK_INT >= 34
+                        ? "Android 14 及以上无法由 OPush 重启其他应用。"
+                        : "系统不保证会重新启动应用进程。")
+                        + "若应用未自行发起注册，请在系统应用信息中强行停止该应用，再手动打开并启用推送。"
+                        + "应用实际发起注册时才处理旧登记，不提前清除登记、通知或应用自身数据。");
         var cancel = ui.button("取消", false);
         cancel.setOnClickListener(view -> surface.dialog.dismiss());
         var confirm = ui.button("继续", true);
         confirm.setOnClickListener(view -> {
             surface.dialog.dismiss();
             try {
-                ReleaseClientControls.requestReregistration(this, client);
-                toast("已请求重新注册；再次发起注册时将先注销旧登记");
+                var outcome = ReleaseClientControls.requestReregistration(this, client);
+                toast(outcome == ReleaseClientControls.ReregistrationOutcome.LAUNCHED
+                        ? "已记录请求并打开应用；等待实际 SDK 注册"
+                        : "已记录请求，但无法打开应用；请手动打开");
             } catch (Exception failure) {
                 toast("操作失败：" + failure.getClass().getSimpleName());
             }
@@ -1713,6 +1764,8 @@ public final class ReleaseActivity extends Activity {
     @Override protected void onDestroy() {
         settingsTouchActive = false;
         refreshDeferredByTouch = false;
+        settings.leaveForwardingPage();
+        settings.leaveUpdatePage();
         settings.discardRegionPicker();
         handler.removeCallbacks(refreshAfterControlAnimation);
         handler.removeCallbacks(recreateAfterAppearance);

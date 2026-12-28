@@ -148,6 +148,9 @@ public class ReleaseClientDetailsTest {
                 .putString("client_package", app).putString("mini_program", "")
                 .putString("result", "APP_REGISTRATION_ACCEPTED")
                 .putString("registration_id", id).putString("signer", "synthetic").commit();
+        ClientRegistrationStore.noteVerifiedSubmission(context, app, "");
+        assertTrue(ClientRegistrationStore.recordCallbackStatus(context, app, "", id,
+                "CALLBACK_DISPATCHED", "CALLBACK_START_ACCEPTED", "none"));
         var match = new android.content.pm.ResolveInfo();
         match.serviceInfo = new android.content.pm.ServiceInfo();
         match.serviceInfo.packageName = app;
@@ -177,6 +180,7 @@ public class ReleaseClientDetailsTest {
         card.performClick();
         var pageTitle = (TextView) org.robolectric.util.ReflectionHelpers.getField(activity, "pageTitle");
         assertEquals("应用详情", pageTitle.getText().toString());
+        assertNotNull(text(root, "注册回调：已提交 Android 投递请求（不代表 SDK 已收到）"));
         var registration = (TextView) text(root, id);
         assertTrue(registration.isTextSelectable());
         assertEquals(View.VISIBLE, registration.getVisibility());
@@ -348,6 +352,46 @@ public class ReleaseClientDetailsTest {
         } finally {
             controller.pause().stop().destroy();
         }
+    }
+
+    @Config(sdk = 34)
+    @Test public void unacceptedRequestIsRecordedWithoutDiscardingStateAndLaunchFailureIsSeparate()
+            throws Exception {
+        var context = RuntimeEnvironment.getApplication();
+        String app = "synthetic.pending";
+        installLauncher(context, app, "等待登记");
+        var state = ClientRegistrationStore.state(context, app, "");
+        state.edit().putString("client_package", app).putString("result", "APP_REGISTRATION_FAILED")
+                .putString("failure_class", "SyntheticFailure").commit();
+        var client = new ReleaseDashboardState.Client(app, "", "", "APP_REGISTRATION_FAILED",
+                false, false, false, false, "0", "", "未固定", true, false, false);
+        var noLaunch = new android.content.ContextWrapper(context) {
+            @Override public void startActivity(Intent intent) {
+                throw new android.content.ActivityNotFoundException("synthetic");
+            }
+        };
+        assertEquals(ReleaseClientControls.ReregistrationOutcome.RECORDED_LAUNCH_FAILED,
+                ReleaseClientControls.requestReregistration(noLaunch, client));
+        assertTrue(state.getBoolean("reregister_requested", false));
+        assertEquals("APP_REGISTRATION_FAILED", state.getString("result", ""));
+        assertEquals("SyntheticFailure", state.getString("failure_class", ""));
+        assertFalse(ClientRegistrationStore.accepted(context, app, ""));
+        assertFalse(state.getBoolean("unregistered", false));
+    }
+
+    @Test public void noLauncherDoesNotRecordARequest() throws Exception {
+        var context = RuntimeEnvironment.getApplication();
+        String app = "synthetic.nolauncher";
+        var state = ClientRegistrationStore.state(context, app, "");
+        var client = new ReleaseDashboardState.Client(app, "", "", "SDK_DISCOVERED",
+                false, false, false, false, "0", "", "未固定", true, false, false);
+        try {
+            ReleaseClientControls.requestReregistration(context, client);
+            fail("No launcher should not record a request");
+        } catch (IllegalStateException expected) {
+            assertEquals("CLIENT_LAUNCHER", expected.getMessage());
+        }
+        assertFalse(state.getBoolean("reregister_requested", false));
     }
 
     @Test public void logSettingsOpenFromMenuAndRetainSwitchState() {

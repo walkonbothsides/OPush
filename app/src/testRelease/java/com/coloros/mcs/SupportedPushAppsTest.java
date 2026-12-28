@@ -47,4 +47,33 @@ public class SupportedPushAppsTest {
         pm.removeResolveInfosForIntent(intent, "synthetic.disabled.client");
         assertTrue(SupportedPushApps.query(context).isEmpty());
     }
+
+    @Test public void manifestCapabilityDistinguishesDisabledPrivateGatedAndDiscoverable() {
+        var context = RuntimeEnvironment.getApplication();
+        var pm = Shadows.shadowOf(context.getPackageManager());
+        String app = "synthetic.callback";
+        var intent = new Intent(RegistrationCallbackFrame.ACTION).setPackage(app);
+        assertEquals(SupportedPushApps.CallbackCapability.NOT_DISCOVERED,
+                SupportedPushApps.callbackCapability(context, app));
+        var match = new ResolveInfo();
+        var service = new ServiceInfo();
+        service.packageName = app;
+        service.name = app + ".PushService";
+        service.enabled = false;
+        service.exported = false;
+        match.serviceInfo = service;
+        pm.addResolveInfoForIntent(intent, match);
+        assertEquals(SupportedPushApps.CallbackCapability.DISABLED,
+                SupportedPushApps.callbackCapability(context, app));
+        service.enabled = true;
+        assertEquals(SupportedPushApps.CallbackCapability.NON_EXPORTED,
+                SupportedPushApps.callbackCapability(context, app));
+        service.exported = true;
+        service.permission = "synthetic.permission.RECEIVE";
+        assertEquals(SupportedPushApps.CallbackCapability.PERMISSION_GATED,
+                SupportedPushApps.callbackCapability(context, app));
+        service.permission = null;
+        assertEquals(SupportedPushApps.CallbackCapability.DISCOVERABLE,
+                SupportedPushApps.callbackCapability(context, app));
+    }
 }

@@ -5,7 +5,7 @@ import android.os.Bundle;
 
 final class ProviderPlatform {
     static void start(Context c) { ReleaseServiceController.start(c); }
-    static void register(Context c, Bundle b) { GenericAppRegistration.registerAndCallback(c, b); }
+    static void register(Context c, Bundle b, int caller) { GenericAppRegistration.registerAndCallback(c, b, caller); }
     static void unregister(Context c, Bundle b) { GenericAppRegistration.unregisterAndCallback(c, b); }
     static void onRegistered(Context c, String app) { RootNotificationDelegation.onRegistered(c, app); }
     static void ping(Context c) { CnSessionService.requestPing(c); }

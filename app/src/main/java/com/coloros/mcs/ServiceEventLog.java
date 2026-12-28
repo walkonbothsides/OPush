@@ -239,10 +239,13 @@ final class ServiceEventLog {
             case "REQUEST_REJECTED" -> "应用注册请求未通过校验";
             case "APP_REGISTRATION_ACCEPTED" -> "应用登记已被云端接受";
             case "APP_REGISTRATION_FAILED" -> "应用登记失败";
-            case "SDK_REGISTRATION_STARTED" -> "已接收应用的 startService 注册请求";
+            case "SDK_REGISTRATION_STARTED" -> "已接收 startService 注册请求（调用方尚未验证）";
+            case "SDK_REGISTRATION_CLAIM_CHECKED" -> "已核验注册请求中的已安装目标，调用方 UID 不可确认";
+            case "SDK_REGISTRATION_VERIFIED" -> "已核验实际 SDK 注册请求";
+            case "APP_REGISTRATION_REUSED" -> "已复用云端接受的历史登记";
             case "DEVICE_ENROLLMENT_FAILED" -> "设备登记失败";
             case "DEVICE_RESPONSE_NOT_ACCEPTED" -> "设备登记响应未被接受";
-            case "CALLBACK_DISPATCHED" -> "注册回调已发往应用";
+            case "CALLBACK_DISPATCHED" -> "Android 已接受注册回调投递请求（未确认 SDK 接收）";
             case "CALLBACK_DISPATCH_FAILED" -> "向应用投递注册回调失败";
             case "SDK_STATISTICS_ACCEPTED" -> "已接收应用统计批次";
             case "SDK_COMMAND_REJECTED" -> "SDK 请求未通过安全、状态或参数校验";
@@ -307,7 +310,8 @@ final class ServiceEventLog {
             case "UI_NOTIFICATIONS_OFF" -> "从控制台关闭了客户端通知";
             case "UI_NOTIFICATION_SETTINGS" -> "从控制台打开应用通知设置";
             case "UI_NOTIFICATIONS_CLEARED" -> "已清除该客户端由 Framework 管理的通知";
-            case "UI_CLIENT_REREGISTRATION_REQUESTED" -> "已请求客户端重新注册，将先注销旧登记";
+            case "UI_CLIENT_REREGISTRATION_REQUESTED" -> "已记录重注册请求，等待实际 SDK 提交";
+            case "UI_CLIENT_REREGISTRATION_LAUNCH_FAILED" -> "重注册请求已保存，但目标应用未成功打开";
             case "APP_UNREGISTRATION_ACCEPTED" -> "应用旧登记已由云端确认注销";
             case "UI_PING_REQUESTED" -> "从控制台请求即时心跳";
             case "UI_SERVICE_RESTARTED" -> "从控制台重启推送服务";

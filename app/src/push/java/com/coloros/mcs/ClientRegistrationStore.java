@@ -56,6 +56,99 @@ final class ClientRegistrationStore {
         return id;
     }
 
+    // Callback state describes only Android's dispatch request, never SDK consumption.
+    private static final java.util.Set<String> CALLBACK_RESULTS = java.util.Set.of(
+            "CALLBACK_PENDING", "CALLBACK_DISPATCHED", "CALLBACK_DISPATCH_FAILED");
+    private static final java.util.Set<String> CALLBACK_STAGES = java.util.Set.of(
+            "VERIFY_CLIENT", "REVALIDATE_CLIENT", "ENCODE_CALLBACK", "RESOLVE_CALLBACK",
+            "START_CALLBACK", "BACKGROUND_START_DENIED", "BIND_CALLBACK",
+            "CALLBACK_BIND_REFUSED", "CALLBACK_BIND_TIMEOUT", "CALLBACK_BIND_DISCONNECTED",
+            "REVALIDATE_CALLBACK", "RETRY_CALLBACK", "CALLBACK_START_UNCONFIRMED",
+            "CALLBACK_START_ACCEPTED", "CALLBACK_QUEUE_FULL", "CALLBACK_STATE_WRITE");
+    static synchronized boolean recordCallbackStatus(Context c, String app, String mini,
+            String expectedRegistrationId, String result, String stage, String failureType) throws Exception {
+        var state = state(c, app, mini);
+        if (!accepted(c, app, mini) || state.getBoolean("reregister_requested", false)
+                || !AppRegistrationResponse.validId(expectedRegistrationId)
+                || !expectedRegistrationId.equals(state.getString("registration_id", ""))) return false;
+        if (!CALLBACK_RESULTS.contains(result) || !CALLBACK_STAGES.contains(stage))
+            throw new IllegalArgumentException("CALLBACK_STATUS");
+        return state.edit().putString("callback_status", result)
+                .putString("callback_stage", stage)
+                .putString("callback_failure_class", ServiceEventLog.diagnosticType(failureType))
+                .putLong("callback_attempt_at", System.currentTimeMillis()).commit();
+    }
+
+    record CallbackDiagnostic(String result, String stage, String failureType, long attemptedAt) {}
+    static CallbackDiagnostic callbackDiagnostic(Context c, String app, String mini) {
+        try {
+            // Diagnostic reads must not create/migrate state for discovery-only apps.
+            var state = c.getSharedPreferences(key(app, mini), 0);
+            String value = state.getString("callback_status", "");
+            String stage = state.getString("callback_stage", "");
+            return new CallbackDiagnostic(CALLBACK_RESULTS.contains(value) ? value : "",
+                    CALLBACK_STAGES.contains(stage) ? stage : "",
+                    ServiceEventLog.diagnosticType(state.getString("callback_failure_class", "none")),
+                    Math.max(0L, state.getLong("callback_attempt_at", 0L)));
+        } catch (Exception unavailable) { return new CallbackDiagnostic("", "", "none", 0L); }
+    }
+
+    static String callbackStatus(Context c, String app, String mini) {
+        return callbackDiagnostic(c, app, mini).result();
+    }
+
+    static long lastVerifiedRegistrationSubmissionAt(Context c, String app, String mini) {
+        try { return Math.max(0L, c.getSharedPreferences(key(app, mini), 0).getLong("registration_verified_at", 0L)); }
+        catch (Exception unavailable) { return 0L; }
+    }
+
+    // An attributable SDK submission is distinct from cloud acceptance or callback receipt.
+    static synchronized void noteVerifiedSubmission(Context c, String app, String mini) {
+        try {
+            state(c,app,mini).edit().putLong("registration_verified_at", System.currentTimeMillis()).commit();
+        } catch (Exception unavailable) { /* Diagnostic state must not block enrollment. */ }
+    }
+
+    // Called only after an authenticated/pinned registration reuse or cloud acceptance.
+    // Save no extra credential or registration id; this proof is scoped to the already
+    // accepted package partition and its current installation identity.
+    static synchronized void rememberVerifiedRegistration(Context c, SdkRequest r, int expectedUid, long expectedInstall) {
+        try {
+            var state = state(c, r.app, r.mini);
+            if (!accepted(c, r.app, r.mini) || !state.getString("signer", "").equals(r.signer(c))
+                    || !state.getString("credential_fingerprint", "").equals(r.credentialFingerprint())
+                    || !verifyInstalled(c, r.app, r.mini)) return;
+            registrationId(c, r.app, r.mini);
+            var p = c.getPackageManager().getPackageInfo(r.app, 0);
+            if (p.applicationInfo == null) return;
+            int uid = p.applicationInfo.uid;
+            if (uid < 10000 || uid != expectedUid || p.firstInstallTime != expectedInstall
+                    || expectedInstall <= 0 || uid / 100000 != android.os.Process.myUid() / 100000) return;
+            state.edit().putLong("registration_verified_at", System.currentTimeMillis())
+                    .putInt("registration_verified_uid", uid)
+                    .putLong("registration_verified_install", p.firstInstallTime).commit();
+        } catch (Exception unavailable) { /* Fail closed, never grant on missing proof. */ }
+    }
+
+    static synchronized boolean verifiedRegistrationForCurrentInstall(Context c, String app) {
+        try {
+            var state = state(c, app, "");
+            if (!accepted(c, app) || state.getBoolean("reregister_requested", false)
+                    || state.getString("signer", "").isEmpty()
+                    || state.getString("credential_fingerprint", "").isEmpty()
+                    || !verifyInstalled(c, app, "")) return false;
+            registrationId(c, app);
+            var p = c.getPackageManager().getPackageInfo(app, 0);
+            if (p.applicationInfo == null) return false;
+            int uid = p.applicationInfo.uid;
+            long installed = p.firstInstallTime;
+            return uid >= 10000 && uid / 100000 == android.os.Process.myUid() / 100000
+                    && installed > 0 && state.getInt("registration_verified_uid", -1) == uid
+                    && state.getLong("registration_verified_install", 0L) == installed
+                    && state.getLong("registration_verified_at", 0L) >= installed;
+        } catch (Exception unavailable) { return false; }
+    }
+
     static synchronized void authorize(Context context, SdkRequest request, int caller) throws Exception {
         request.verifyCaller(context, caller);
         var state = state(context, request.app, request.mini);
