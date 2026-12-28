@@ -29,11 +29,11 @@
 
 ## 支持说明
 
-本项目面向**非 ColorOS** 系统，已在 LineageOS/Flyme/OneUI 上经过测试，用于接入 OPPO / HeyTap 推送服务。
+本项目面向**非 ColorOS** 系统，已在 LineageOS / Flyme / OneUI 上经过测试，用于接入 OPPO / HeyTap 推送服务。
 
 > [!IMPORTANT]
 > - **ColorOS**：暂不支持本项目。
-> - **OxygenOS**：仅需刷入本项目的 [OPush 伪装模块（Zygisk）](zygisk/README.md)（实验性），即可启用官方推送。
+> - **OxygenOS**：仅需刷入本项目的 [OPush 伪装模块（Zygisk）](zygisk/README.md)，即可启用官方推送。
 
 ## 开始使用
 
@@ -83,7 +83,3 @@
 - [Mangi-11](https://github.com/Mangi-11)
 - [wzn556/NotifyMe](https://github.com/wzn556/NotifyMe-Tutorials/wiki) 
 - [toorux](https://github.com/toorux?tab=repositories) 绘制了应用图标。
-
-### 控制台界面兼容性
-
-支持 Android 12（API 31）及以上版本，可选择经典 OPush 或 COUI 风格。Android 12 和 12L 使用实色背景；Android 13 及以上版本在设备支持且系统允许时启用 COUI 模糊效果。
