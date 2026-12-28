@@ -83,6 +83,51 @@ public class DiagnosticPackageTest {
         assertFalse(new String(entries.get("summary.txt"), StandardCharsets.UTF_8).isEmpty());
     }
 
+    @Test public void exportIncludesPerClientCallbackStageWithoutCredentialOrRawIdentity() throws Exception {
+        var context = RuntimeEnvironment.getApplication();
+        String app = "synthetic.callback";
+        String reg = "synthetic-sensitive-full-registration-identifier";
+        String credentials = "synthetic-sensitive-credential-fingerprint";
+        String signer = "synthetic-sensitive-signature";
+        var info = new android.content.pm.PackageInfo();
+        info.packageName = app;
+        info.applicationInfo = new android.content.pm.ApplicationInfo();
+        info.applicationInfo.packageName = app;
+        info.applicationInfo.enabled = true;
+        info.applicationInfo.uid = android.os.Process.myUid();
+        var pm = org.robolectric.Shadows.shadowOf(context.getPackageManager());
+        pm.installPackage(info);
+        var resolved = new android.content.pm.ResolveInfo();
+        resolved.serviceInfo = new android.content.pm.ServiceInfo();
+        resolved.serviceInfo.packageName = app;
+        resolved.serviceInfo.name = app + ".PushService";
+        resolved.serviceInfo.applicationInfo = info.applicationInfo;
+        resolved.serviceInfo.enabled = resolved.serviceInfo.exported = true;
+        pm.addResolveInfoForIntent(new android.content.Intent(RegistrationCallbackFrame.ACTION), resolved);
+        ClientRegistrationStore.state(context, app, "").edit()
+                .putString("client_package", app).putString("result", "APP_REGISTRATION_ACCEPTED")
+                .putString("registration_id", reg).putString("credential_fingerprint", credentials)
+                .putString("signer", signer).commit();
+        ClientRegistrationStore.noteVerifiedSubmission(context, app, "");
+        assertTrue(ClientRegistrationStore.recordCallbackStatus(context, app, "", reg,
+                "CALLBACK_DISPATCH_FAILED", "CALLBACK_BIND_TIMEOUT", "TimeoutException"));
+        var output = new ByteArrayOutputStream();
+        DiagnosticPackage.write(context, output);
+        String raw = new String(unzip(output.toByteArray()).get("state.json"), StandardCharsets.UTF_8);
+        var entries = new JSONObject(raw).getJSONArray("clients");
+        JSONObject target = null;
+        for (int i = 0; i < entries.length(); i++)
+            if (app.equals(entries.getJSONObject(i).getString("app"))) target = entries.getJSONObject(i);
+        assertTrue(target != null);
+        assertEquals("CALLBACK_DISPATCH_FAILED", target.getString("callbackResult"));
+        assertEquals("CALLBACK_BIND_TIMEOUT", target.getString("callbackStage"));
+        assertEquals("TimeoutException", target.getString("callbackFailure"));
+        assertTrue(target.getLong("verifiedSdkSubmissionAt") > 0);
+        assertFalse(target.getBoolean("sdkCallbackReceiptVerified"));
+        assertFalse(raw.contains(reg)); assertFalse(raw.contains(credentials)); assertFalse(raw.contains(signer));
+        assertFalse(target.has("registration_verified_uid")); assertFalse(target.has("registration_verified_install"));
+    }
+
     private static LinkedHashMap<String, byte[]> unzip(byte[] archive) throws Exception {
         var entries = new LinkedHashMap<String, byte[]>();
         try (var input = new ZipInputStream(new ByteArrayInputStream(archive))) {

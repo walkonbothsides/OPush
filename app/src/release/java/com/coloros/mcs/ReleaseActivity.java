@@ -1356,11 +1356,17 @@ public final class ReleaseActivity extends androidx.activity.ComponentActivity {
 
     private void requestClientReregistration(ReleaseDashboardState.Client client) {
         confirmAction("注销后重新注册？",
-                "将重新打开应用；应用再次发起注册时，先向云端注销旧登记，"
-                        + "确认成功后再提交新注册。不会提前清除现有登记，也不会清除应用自身数据。", "继续", () -> {
+                "只记录重注册请求并尝试打开应用，不代表 SDK 已提交注册。"
+                        + (android.os.Build.VERSION.SDK_INT >= 34
+                        ? "Android 14 及以上无法由 OPush 重启其他应用。"
+                        : "系统不保证会重新启动应用进程。")
+                        + "若应用未自行发起注册，请在系统应用信息中强行停止该应用，再手动打开并启用推送。"
+                        + "应用实际发起注册时才处理旧登记，不提前清除登记、通知或应用自身数据。", "继续", () -> {
             try {
-                ReleaseClientControls.requestReregistration(this, client);
-                toast("已请求重新注册；再次发起注册时将先注销旧登记");
+                var outcome = ReleaseClientControls.requestReregistration(this, client);
+                toast(outcome == ReleaseClientControls.ReregistrationOutcome.LAUNCHED
+                        ? "已记录请求并打开应用；等待实际 SDK 注册"
+                        : "已记录请求，但无法打开应用；请手动打开");
             } catch (Exception failure) {
                 toast("操作失败：" + failure.getClass().getSimpleName());
             }

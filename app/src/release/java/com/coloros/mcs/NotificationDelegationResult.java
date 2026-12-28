@@ -14,7 +14,7 @@ record NotificationDelegationResult(String status, String stage, String errorTyp
     private static final Set<String> STAGES = Set.of(
             "UNKNOWN", "ELIGIBILITY", "PIN_IDENTITY", "QUERY_DELEGATE", "QUERY_CHANNEL",
             "BUILD_COMMAND", "START_SU", "WAIT_HELPER", "READ_RESULT", "VALIDATE_ARGUMENTS",
-            "CHECK_UID", "INIT_CONTEXT", "VERIFY_IDENTITY", "CHECK_SETTINGS", "CONFIGURE_CHANNEL",
+            "CHECK_UID", "INIT_CONTEXT", "CONNECT_SERVICES", "VERIFY_IDENTITY", "CHECK_SETTINGS", "CONFIGURE_CHANNEL",
             "VERIFY_PROVIDER_UID", "VERIFY_TARGET_UID", "VERIFY_TARGET_SIGNER", "VERIFY_PROVIDER_GRANT",
             "SET_DELEGATE", "VERIFY_DELEGATE", "REVOKE_DELEGATE", "VERIFY_REVOKE", "COMPLETE");
 
@@ -56,7 +56,7 @@ record NotificationDelegationResult(String status, String stage, String errorTyp
                 || cause instanceof ClassNotFoundException || cause instanceof LinkageError ? "API_INCOMPATIBLE"
                 : cause instanceof SecurityException ? "SYSTEM_DENIED"
                 : cause instanceof InterruptedException ? "INTERRUPTED"
-                : "INIT_CONTEXT".equals(stage) ? "HELPER_INIT_FAILED"
+                : "CONNECT_SERVICES".equals(stage) ? "HELPER_INIT_FAILED"
                 : cause instanceof IllegalArgumentException ? "INVALID_ARGUMENT" : "ERROR";
         return new NotificationDelegationResult(status, stage, ServiceEventLog.exceptionType(cause), null);
     }
@@ -74,7 +74,9 @@ record NotificationDelegationResult(String status, String stage, String errorTyp
             case "REVOKED", "NOT_DELEGATED" -> "委托已撤销";
             case "OTHER_DELEGATE" -> "已有其他委托，保留原设置";
             case "TARGET_DISABLED" -> "目标通知已关闭，保留原设置";
-            case "IDENTITY_CHANGED", "SIGNER_CHANGED", "UID_MISMATCH" -> "应用身份校验未通过";
+            case "IDENTITY_CHANGED" -> "应用身份校验未通过";
+            case "SIGNER_CHANGED" -> "应用签名已变化，拒绝沿用旧委托";
+            case "UID_MISMATCH" -> "应用 UID 已变化，等待已验证的当前安装登记";
             case "UNSUPPORTED" -> "系统版本不支持";
             case "ROOT_UNAVAILABLE" -> "旧版 Root 执行失败，需重试获取具体原因";
             case "SU_START_FAILED" -> "无法启动 su，请检查 Root 命令是否可用";

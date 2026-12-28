@@ -14,14 +14,14 @@
 
 <p align="center">
   <strong><a href="https://github.com/walkonbothsides/OPush/releases/latest">下载最新版 APK</a></strong> ·
-  <a href="#系统支持说明">系统支持</a> ·
+  <a href="#支持说明">系统支持</a> ·
   <a href="#开始使用">开始使用</a> ·
   <a href="#故障排查">故障排查</a> ·
   <a href="#致谢">致谢</a>
 </p>
 
 <p align="center">
-  <img src="images/opush-home.png" width="24%" alt="控制台的连接状态与通知统计">
+  <img src="images/opush-home.png" width="24%" alt="状态页的连接状态与通知统计">
   <img src="images/opush-apps.png" width="24%" alt="应用注册状态">
   <img src="images/opush-logs.png" width="24%" alt="运行日志中的长连接与心跳记录">
   <img src="images/opush-settings.png" width="24%" alt="推送服务与通知设置">
@@ -33,7 +33,7 @@
 
 > [!IMPORTANT]
 > - **ColorOS**：暂不支持本项目。
-> - **OxygenOS**：仅刷入项目内（实验性）的 [`OPush 伪装模块`（Zygisk）](zygisk/README.md) 可启用官方推送。
+> - **OxygenOS**：仅需刷入本项目的 [OPush 伪装模块（Zygisk）](zygisk/README.md)（实验性），即可启用官方推送。
 
 ## 开始使用
 

@@ -39,12 +39,95 @@ public class RootNotificationDelegationTest {
                 .putString("registration_id", "synthetic-valid-registration").commit();
     }
 
+    @Test @Config(sdk = {31, 33})
+    public void binderAdapterUsesFrameworkSignaturesAndTargetUser() throws Exception {
+        int targetUid = 112345;
+        var calls = new java.util.ArrayList<String>();
+        var info = new PackageInfo();
+        var channel = new NotificationChannel("test", "test", 3);
+        Class<?> slice = Class.forName("android.content.pm.ParceledListSlice");
+        Object channels = slice.getConstructor(java.util.List.class).newInstance(java.util.List.of(channel));
+        java.lang.reflect.InvocationHandler handler = (proxy, method, args) -> {
+            assertEquals(TARGET, args[0]);
+            calls.add(method.getName());
+            return switch (method.getName()) {
+                case "getPackageInfo" -> {
+                    assertEquals(android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES,
+                            ((Number) args[1]).intValue());
+                    assertEquals(1, args[2]);
+                    yield info;
+                }
+                case "areNotificationsEnabledForPackage" -> {
+                    assertEquals(targetUid, args[1]);
+                    yield true;
+                }
+                case "getNotificationChannels" -> {
+                    assertEquals(TARGET, args[1]);
+                    assertEquals(1, args[2]);
+                    yield channels;
+                }
+                case "getNotificationChannel" -> {
+                    assertArrayEquals(new Object[]{TARGET, 1, TARGET, "test"}, args);
+                    yield channel;
+                }
+                case "getNotificationDelegate" -> BuildConfig.APPLICATION_ID;
+                case "setNotificationDelegate", "createNotificationChannels",
+                        "createNotificationChannelGroups" -> null;
+                default -> throw new AssertionError(method);
+            };
+        };
+        ClassLoader loader = getClass().getClassLoader();
+        Object packages = java.lang.reflect.Proxy.newProxyInstance(loader,
+                new Class<?>[]{Class.forName("android.content.pm.IPackageManager")}, handler);
+        Object notifications = java.lang.reflect.Proxy.newProxyInstance(loader,
+                new Class<?>[]{Class.forName("android.app.INotificationManager")}, handler);
+        var binder = new DelegateSystemServices(TARGET, targetUid, packages, notifications);
+        assertSame(info, binder.targetInfo());
+        assertTrue(binder.areNotificationsEnabled());
+        assertSame(channel, binder.getNotificationChannel("test"));
+        assertEquals(java.util.List.of(channel), binder.getNotificationChannels());
+        binder.createNotificationChannelGroup(new android.app.NotificationChannelGroup("group", "group"));
+        binder.createNotificationChannel(channel);
+        binder.setNotificationDelegate(BuildConfig.APPLICATION_ID);
+        assertEquals(BuildConfig.APPLICATION_ID, binder.getNotificationDelegate());
+        binder.setNotificationDelegate(null);
+        assertEquals(9, calls.size());
+    }
+
+    private static NotificationDelegateCommand.Services services(Context client) {
+        var manager = client.getSystemService(NotificationManager.class);
+        return new NotificationDelegateCommand.Services() {
+            public PackageInfo targetInfo() throws Exception {
+                return client.getPackageManager().getPackageInfo(TARGET,
+                        android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES);
+            }
+
+            public String getNotificationDelegate() { return manager.getNotificationDelegate(); }
+            public void setNotificationDelegate(String delegate) { manager.setNotificationDelegate(delegate); }
+            public boolean areNotificationsEnabled() { return manager.areNotificationsEnabled(); }
+            public void createNotificationChannelGroup(android.app.NotificationChannelGroup group) {
+                manager.createNotificationChannelGroup(group);
+            }
+            public java.util.List<NotificationChannel> getNotificationChannels() {
+                return manager.getNotificationChannels();
+            }
+            public NotificationChannel getNotificationChannel(String id) {
+                return manager.getNotificationChannel(id);
+            }
+            public void createNotificationChannel(NotificationChannel channel) {
+                manager.createNotificationChannel(channel);
+            }
+        };
+    }
+
     private void install(int clientUid, String certificate) {
         var info = new PackageInfo();
         info.packageName = TARGET;
         info.applicationInfo = new ApplicationInfo();
         info.applicationInfo.packageName = TARGET;
         info.applicationInfo.uid = clientUid;
+        info.firstInstallTime = 100_000L + clientUid;
+        info.signatures = new Signature[]{new Signature(certificate.getBytes())};
         info.signingInfo = ReflectionHelpers.newInstance(SigningInfo.class);
         Shadows.shadowOf(info.signingInfo).setSignatures(new Signature[]{new Signature(certificate.getBytes())});
         Shadows.shadowOf(context.getPackageManager()).installPackage(info);
@@ -59,15 +142,15 @@ public class RootNotificationDelegationTest {
 
     @Test public void hiddenProviderDoesNotPreventTargetIdentityChecksOrRevocation() throws Exception {
         Context client = context.createPackageContext(TARGET, 0);
-        String signer = NotificationDelegateCommand.signer(context, TARGET);
+        String signer = RootNotificationDelegation.signer(context, TARGET);
         int providerUid = context.getApplicationInfo().uid;
         Shadows.shadowOf(client.getPackageManager()).removePackage(BuildConfig.APPLICATION_ID);
         assertThrows(android.content.pm.PackageManager.NameNotFoundException.class,
                 () -> client.getPackageManager().getApplicationInfo(BuildConfig.APPLICATION_ID, 0));
-        assertEquals("SIGNER_CHANGED", NotificationDelegateCommand.configure(client, TARGET, uid, providerUid, "wrong"));
-        assertEquals("UID_MISMATCH", NotificationDelegateCommand.configure(client, TARGET, uid + 1, providerUid, signer));
-        assertEquals("CONFIGURED", NotificationDelegateCommand.configure(client, TARGET, uid, providerUid, signer));
-        assertEquals("REVOKED", NotificationDelegateCommand.revoke(client, TARGET, uid, providerUid, signer));
+        assertEquals("SIGNER_CHANGED", NotificationDelegateCommand.configure(services(client), TARGET, uid, providerUid, "wrong"));
+        assertEquals("UID_MISMATCH", NotificationDelegateCommand.configure(services(client), TARGET, uid + 1, providerUid, signer));
+        assertEquals("CONFIGURED", NotificationDelegateCommand.configure(services(client), TARGET, uid, providerUid, signer));
+        assertEquals("REVOKED", NotificationDelegateCommand.revoke(services(client), TARGET, uid, providerUid, signer));
     }
 
     @Test public void providerMustResolveItsOwnIdentityBeforeRunningHelper() throws Exception {
@@ -272,10 +355,97 @@ public class RootNotificationDelegationTest {
         RootNotificationDelegation.configure(context, TARGET, false, this::grant);
         install(uid + 1, "synthetic-signer");
         RootNotificationDelegation.configure(context, TARGET, true, command -> { fail(); return "ERROR"; });
-        assertEquals("IDENTITY_CHANGED", status());
+        assertEquals("UID_MISMATCH", status());
         install(uid, "different-signer");
         RootNotificationDelegation.configure(context, TARGET, true, command -> { fail(); return "ERROR"; });
+        assertEquals("SIGNER_CHANGED", status());
+    }
+
+    @Test public void malformedIdentityPinFailsClosedWithoutHelperOrSensitiveDiagnostics() throws Exception {
+        enable();
+        String key = ClientRegistrationStore.key(TARGET);
+        var state = context.getSharedPreferences(RootNotificationDelegation.STATE, 0);
+        String malformed = "legacy-invalid-pin-synthetic";
+        state.edit().putString(key + ".identity", malformed).commit();
+        RootNotificationDelegation.configure(context, TARGET, true,
+                command -> { fail("Malformed pin must never invoke helper"); return "ERROR"; });
         assertEquals("IDENTITY_CHANGED", status());
+        assertEquals(malformed, state.getString(key + ".identity", ""));
+        assertFalse(ServiceEventLog.read(context).contains(malformed));
+    }
+
+    @Test public void sameSignerNewUidIsDiagnosedButDoesNotRepinOrReuseCachedChannel() throws Exception {
+        enable();
+        String key = ClientRegistrationStore.key(TARGET);
+        var state = context.getSharedPreferences(RootNotificationDelegation.STATE, 0);
+        RootNotificationDelegation.configure(context, TARGET, false, this::grant);
+        String original = state.getString(key + ".identity", "");
+        assertFalse(original.isEmpty());
+        install(uid + 1, "synthetic-signer");
+        RootNotificationDelegation.configure(context, TARGET, true,
+                command -> { fail("Stale registration must not authorize repin"); return "ERROR"; });
+        assertEquals("UID_MISMATCH", status());
+        assertEquals(original, state.getString(key + ".identity", ""));
+        assertFalse(RootNotificationDelegation.verifiedChannelReady(context, TARGET,
+                PushNotificationClassification.IM.channelId(TARGET), PushNotificationClassification.IM));
+        assertTrue(ServiceEventLog.read(context).contains("reason=UID_MISMATCH"));
+        assertFalse(ServiceEventLog.read(context).contains(original));
+        assertFalse(ServiceEventLog.read(context).contains(RootNotificationDelegation.signer(context, TARGET)));
+    }
+
+    private void authenticatedCurrentRegistration() throws Exception {
+        var input = new android.os.Bundle();
+        input.putInt("type", 12306);
+        input.putString("appPackage", TARGET);
+        input.putString("appKey", "synthetic-key");
+        input.putString("appSecret", "synthetic-secret");
+        var request = new SdkRequest(input);
+        var pkg = context.getPackageManager().getPackageInfo(TARGET, 0);
+        ClientRegistrationStore.authorize(context, request, pkg.applicationInfo.uid);
+        ClientRegistrationStore.rememberVerifiedRegistration(context, request, pkg.applicationInfo.uid,
+                pkg.firstInstallTime);
+        assertTrue(ClientRegistrationStore.verifiedRegistrationForCurrentInstall(context, TARGET));
+    }
+
+    @Test public void freshSameSignerRegistrationRecoversOnlyCurrentInstallAndInvalidatesOldCache() throws Exception {
+        enable();
+        authenticatedCurrentRegistration();
+        RootNotificationDelegation.configure(context, TARGET, false, this::grant);
+        String key = ClientRegistrationStore.key(TARGET);
+        var state = context.getSharedPreferences(RootNotificationDelegation.STATE, 0);
+        String old = state.getString(key + ".identity", "");
+        String oldChannel = key + ".channel.IM.status";
+        state.edit().putString(oldChannel, "CONFIGURED")
+                .putLong(key + ".channel.IM.next_retry_at", 123L)
+                .putString("other-target.channel.IM.status", "CONFIGURED").commit();
+        install(uid + 1, "synthetic-signer");
+        Shadows.shadowOf(context.getSystemService(NotificationManager.class)).setCanNotifyAsPackage(TARGET, false);
+        assertFalse(ClientRegistrationStore.verifiedRegistrationForCurrentInstall(context, TARGET));
+        RootNotificationDelegation.configure(context, TARGET, true,
+                command -> { fail("Old installation proof must not invoke helper"); return "ERROR"; });
+        assertEquals(old, state.getString(key + ".identity", ""));
+        assertEquals("UID_MISMATCH", status());
+
+        authenticatedCurrentRegistration();
+        var calls = new AtomicInteger();
+        RootNotificationDelegation.configure(context, TARGET, false, command -> {
+            calls.incrementAndGet(); return grant(command);
+        });
+        assertEquals(1, calls.get());
+        assertEquals("CONFIGURED", status());
+        assertNotEquals(old, state.getString(key + ".identity", ""));
+        assertTrue(state.getBoolean(key + ".identity_require_verified_install", false));
+        assertFalse(state.contains(oldChannel));
+        assertFalse(state.contains(key + ".channel.IM.next_retry_at"));
+        assertEquals("CONFIGURED", state.getString("other-target.channel.IM.status", ""));
+
+        // Proof must remain valid on every subsequent use of the recovered pin.
+        ClientRegistrationStore.state(context, TARGET).edit().remove("registration_verified_install").commit();
+        RootNotificationDelegation.configure(context, TARGET, true,
+                command -> { fail("Missing proof must block even the updated pin"); return "ERROR"; });
+        assertEquals("IDENTITY_CHANGED", status());
+        assertFalse(RootNotificationDelegation.verifiedChannelReady(context, TARGET,
+                PushNotificationClassification.IM.channelId(TARGET), PushNotificationClassification.IM));
     }
 
     @Test public void reusesExistingSystemDelegationWithoutInvokingRoot() throws Exception {
@@ -300,7 +470,7 @@ public class RootNotificationDelegationTest {
         targetManager.createNotificationChannel(targetChannel);
         String base = ClientRegistrationStore.key(TARGET);
         context.getSharedPreferences(RootNotificationDelegation.STATE, 0).edit()
-                .putString(base + ".identity", uid + ":" + NotificationDelegateCommand.signer(context, TARGET))
+                .putString(base + ".identity", uid + ":" + RootNotificationDelegation.signer(context, TARGET))
                 .putString(base + ".channel." + kind.name() + ".status", "CONFIGURED").commit();
         Shadows.shadowOf(manager).setCanNotifyAsPackage(TARGET, true);
         assertTrue(RootNotificationDelegation.verifiedChannelReady(context, TARGET, channel, kind));
@@ -319,11 +489,11 @@ public class RootNotificationDelegationTest {
         Context client = context.createPackageContext(TARGET, 0);
         var manager = client.getSystemService(NotificationManager.class);
         manager.createNotificationChannelGroup(new android.app.NotificationChannelGroup("oplus_push", "OPlus Push"));
-        String signer = NotificationDelegateCommand.signer(context, TARGET);
+        String signer = RootNotificationDelegation.signer(context, TARGET);
         var calls = new AtomicInteger();
         RootNotificationDelegation.Runner runner = command -> {
             calls.incrementAndGet();
-            return NotificationDelegateCommand.configure(client, TARGET, uid, context.getApplicationInfo().uid, signer);
+            return NotificationDelegateCommand.configure(services(client), TARGET, uid, context.getApplicationInfo().uid, signer);
         };
         RootNotificationDelegation.configure(context, TARGET, false, runner);
         assertEquals("OPush", manager.getNotificationChannelGroup("oplus_push").getName());
@@ -358,40 +528,40 @@ public class RootNotificationDelegationTest {
         Context client = context.createPackageContext(TARGET, 0);
         NotificationManager manager = client.getSystemService(NotificationManager.class);
         manager.setNotificationDelegate("synthetic.other.delegate");
-        String signer = NotificationDelegateCommand.signer(context, TARGET);
-        assertEquals("OTHER_DELEGATE", NotificationDelegateCommand.configure(client, TARGET, uid,
+        String signer = RootNotificationDelegation.signer(context, TARGET);
+        assertEquals("OTHER_DELEGATE", NotificationDelegateCommand.configure(services(client), TARGET, uid,
                 context.getApplicationInfo().uid, signer));
         assertEquals("synthetic.other.delegate", manager.getNotificationDelegate());
         manager.setNotificationDelegate(null);
         Shadows.shadowOf(manager).setNotificationsEnabled(false);
-        assertEquals("TARGET_DISABLED", NotificationDelegateCommand.configure(client, TARGET, uid,
+        assertEquals("TARGET_DISABLED", NotificationDelegateCommand.configure(services(client), TARGET, uid,
                 context.getApplicationInfo().uid, signer));
         assertNull(manager.getNotificationDelegate());
     }
 
     @Test public void helperBuildsCorrectChannelAndGrantAndRejectsChangedSignature() throws Exception {
         Context client = context.createPackageContext(TARGET, 0);
-        String signer = NotificationDelegateCommand.signer(context, TARGET);
-        assertEquals("SIGNER_CHANGED", NotificationDelegateCommand.configure(client, TARGET, uid,
+        String signer = RootNotificationDelegation.signer(context, TARGET);
+        assertEquals("SIGNER_CHANGED", NotificationDelegateCommand.configure(services(client), TARGET, uid,
                 context.getApplicationInfo().uid, "00"));
-        assertEquals("CONFIGURED", NotificationDelegateCommand.configure(client, TARGET, uid,
+        assertEquals("CONFIGURED", NotificationDelegateCommand.configure(services(client), TARGET, uid,
                 context.getApplicationInfo().uid, signer));
         var manager = client.getSystemService(NotificationManager.class);
         assertEquals(context.getPackageName(), manager.getNotificationDelegate());
         assertTrue(manager.getNotificationChannels().isEmpty());
-        assertEquals("CONFIGURED", NotificationDelegateCommand.configure(client, TARGET, uid,
+        assertEquals("CONFIGURED", NotificationDelegateCommand.configure(services(client), TARGET, uid,
                 context.getApplicationInfo().uid, signer, PushNotificationClassification.NORMAL));
         assertEquals("普通通知", manager.getNotificationChannel(NotificationDelegateCommand.channelId(TARGET)).getName());
         assertEquals(NotificationPublisher.PUSH_CHANNEL_GROUP_ID, manager.getNotificationChannel(NotificationDelegateCommand.channelId(TARGET)).getGroup());
         assertEquals(1, manager.getNotificationChannels().size());
         assertNull(manager.getNotificationChannel(PushNotificationClassification.MARKETING.channelId(TARGET)));
-        NotificationDelegateCommand.configure(client, TARGET, uid, context.getApplicationInfo().uid, signer, PushNotificationClassification.MARKETING);
-        NotificationDelegateCommand.configure(client, TARGET, uid, context.getApplicationInfo().uid, signer, PushNotificationClassification.MARKETING);
+        NotificationDelegateCommand.configure(services(client), TARGET, uid, context.getApplicationInfo().uid, signer, PushNotificationClassification.MARKETING);
+        NotificationDelegateCommand.configure(services(client), TARGET, uid, context.getApplicationInfo().uid, signer, PushNotificationClassification.MARKETING);
         assertEquals(2, manager.getNotificationChannels().size());
         assertEquals("营销通知", manager.getNotificationChannel(PushNotificationClassification.MARKETING.channelId(TARGET)).getName());
         assertEquals(NotificationPublisher.PUSH_CHANNEL_GROUP_ID, manager.getNotificationChannel(PushNotificationClassification.MARKETING.channelId(TARGET)).getGroup());
         String precise = NotificationPublisher.PUSH_CHANNEL_PREFIX + "_precise_custom";
-        assertEquals("CONFIGURED", NotificationDelegateCommand.configure(client, TARGET, uid,
+        assertEquals("CONFIGURED", NotificationDelegateCommand.configure(services(client), TARGET, uid,
                 context.getApplicationInfo().uid, signer, PushNotificationClassification.NORMAL, precise));
         assertEquals("普通通知", manager.getNotificationChannel(precise).getName());
         assertEquals(NotificationPublisher.PUSH_CHANNEL_GROUP_ID, manager.getNotificationChannel(precise).getGroup());
@@ -400,13 +570,13 @@ public class RootNotificationDelegationTest {
     @Test public void initialDelegateSetupDoesNotPrecreateAnyClassificationChannel() throws Exception {
         Context client = context.createPackageContext(TARGET, 0);
         var manager = client.getSystemService(NotificationManager.class);
-        assertEquals("CONFIGURED", NotificationDelegateCommand.configure(client, TARGET, uid,
-                context.getApplicationInfo().uid, NotificationDelegateCommand.signer(context, TARGET)));
+        assertEquals("CONFIGURED", NotificationDelegateCommand.configure(services(client), TARGET, uid,
+                context.getApplicationInfo().uid, RootNotificationDelegation.signer(context, TARGET)));
         assertTrue(manager.getNotificationChannels().isEmpty());
         assertEquals(NotificationPublisher.PUSH_CHANNEL_GROUP_NAME,
                 manager.getNotificationChannelGroup(NotificationPublisher.PUSH_CHANNEL_GROUP_ID).getName());
-        assertEquals("CONFIGURED", NotificationDelegateCommand.configure(client, TARGET, uid,
-                context.getApplicationInfo().uid, NotificationDelegateCommand.signer(context, TARGET),
+        assertEquals("CONFIGURED", NotificationDelegateCommand.configure(services(client), TARGET, uid,
+                context.getApplicationInfo().uid, RootNotificationDelegation.signer(context, TARGET),
                 PushNotificationClassification.IM));
         assertEquals(1, manager.getNotificationChannels().size());
         assertNull(manager.getNotificationChannel(PushNotificationClassification.ACCOUNT.channelId(TARGET)));
@@ -420,8 +590,8 @@ public class RootNotificationDelegationTest {
         var channel = new NotificationChannel(id, "普通通知", NotificationManager.IMPORTANCE_LOW);
         channel.setGroup("oplus_push"); channel.setSound(null, null);
         manager.createNotificationChannel(channel);
-        String signer = NotificationDelegateCommand.signer(context, TARGET);
-        assertEquals("CONFIGURED", NotificationDelegateCommand.configure(client, TARGET, uid,
+        String signer = RootNotificationDelegation.signer(context, TARGET);
+        assertEquals("CONFIGURED", NotificationDelegateCommand.configure(services(client), TARGET, uid,
                 context.getApplicationInfo().uid, signer));
         assertEquals("OPush", manager.getNotificationChannelGroup("oplus_push").getName());
         assertEquals("oplus_push", manager.getNotificationChannel(id).getGroup());
@@ -437,8 +607,8 @@ public class RootNotificationDelegationTest {
         String id = NotificationDelegateCommand.channelId(TARGET);
         var old = new NotificationChannel(id, "OPPO push", NotificationManager.IMPORTANCE_NONE);
         old.setSound(null, null); manager.createNotificationChannel(old);
-        assertEquals("TARGET_DISABLED", NotificationDelegateCommand.configure(client, TARGET, uid,
-                context.getApplicationInfo().uid, NotificationDelegateCommand.signer(context, TARGET), PushNotificationClassification.NORMAL));
+        assertEquals("TARGET_DISABLED", NotificationDelegateCommand.configure(services(client), TARGET, uid,
+                context.getApplicationInfo().uid, RootNotificationDelegation.signer(context, TARGET), PushNotificationClassification.NORMAL));
         assertEquals("普通通知", manager.getNotificationChannel(id).getName());
         assertEquals(NotificationPublisher.PUSH_CHANNEL_GROUP_ID, manager.getNotificationChannel(id).getGroup());
         assertEquals(0, manager.getNotificationChannel(id).getImportance());
@@ -456,8 +626,8 @@ public class RootNotificationDelegationTest {
         manager.createNotificationChannel(precise);
         var unrelated = new NotificationChannel("messages", "Messages", NotificationManager.IMPORTANCE_DEFAULT);
         manager.createNotificationChannel(unrelated);
-        assertEquals("CONFIGURED", NotificationDelegateCommand.configure(client, TARGET, uid,
-                context.getApplicationInfo().uid, NotificationDelegateCommand.signer(context, TARGET)));
+        assertEquals("CONFIGURED", NotificationDelegateCommand.configure(services(client), TARGET, uid,
+                context.getApplicationInfo().uid, RootNotificationDelegation.signer(context, TARGET)));
         assertEquals(NotificationPublisher.PUSH_CHANNEL_GROUP_ID, manager.getNotificationChannel(base).getGroup());
         assertEquals(NotificationPublisher.PUSH_CHANNEL_GROUP_ID, manager.getNotificationChannel(precise.getId()).getGroup());
         assertEquals(NotificationManager.IMPORTANCE_LOW, manager.getNotificationChannel(base).getImportance());
@@ -473,8 +643,8 @@ public class RootNotificationDelegationTest {
         var channel = new NotificationChannel(id, "普通通知", NotificationManager.IMPORTANCE_LOW);
         channel.setGroup("other_group");
         manager.createNotificationChannel(channel);
-        assertEquals("CONFIGURED", NotificationDelegateCommand.configure(client, TARGET, uid,
-                context.getApplicationInfo().uid, NotificationDelegateCommand.signer(context, TARGET)));
+        assertEquals("CONFIGURED", NotificationDelegateCommand.configure(services(client), TARGET, uid,
+                context.getApplicationInfo().uid, RootNotificationDelegation.signer(context, TARGET)));
         assertEquals("other_group", manager.getNotificationChannel(id).getGroup());
     }
 
@@ -526,8 +696,8 @@ public class RootNotificationDelegationTest {
             assertTrue(command.contains("su " + uid + " /system/bin/sh -c "));
             assertTrue(command.contains("REVOKE"));
             calls.incrementAndGet();
-            return NotificationDelegateCommand.revoke(client, TARGET, uid, context.getApplicationInfo().uid,
-                    NotificationDelegateCommand.signer(context, TARGET));
+            return NotificationDelegateCommand.revoke(services(client), TARGET, uid, context.getApplicationInfo().uid,
+                    RootNotificationDelegation.signer(context, TARGET));
         }).get(5, java.util.concurrent.TimeUnit.SECONDS);
         assertEquals(1, calls.get());
         assertNull(manager.getNotificationDelegate());
@@ -542,7 +712,7 @@ public class RootNotificationDelegationTest {
         enable();
         String key = ClientRegistrationStore.key(TARGET);
         context.getSharedPreferences(RootNotificationDelegation.STATE, 0).edit()
-                .putString(key + ".identity", uid + ":" + NotificationDelegateCommand.signer(context, TARGET))
+                .putString(key + ".identity", uid + ":" + RootNotificationDelegation.signer(context, TARGET))
                 .putString(key + ".status", "CONFIGURED").commit();
         new File(context.getApplicationInfo().dataDir, "shared_prefs").mkdirs();
         new File(context.getApplicationInfo().dataDir + "/shared_prefs", key + ".xml").createNewFile();
@@ -605,16 +775,16 @@ public class RootNotificationDelegationTest {
         }).get(5, java.util.concurrent.TimeUnit.SECONDS);
         assertEquals("REVOKE_FAILED", context.getSharedPreferences(RootNotificationDelegation.STATE, 0)
                 .getString("last_status", ""));
-        assertEquals("IDENTITY_CHANGED", context.getSharedPreferences(RootNotificationDelegation.STATE, 0)
+        assertEquals("SIGNER_CHANGED", context.getSharedPreferences(RootNotificationDelegation.STATE, 0)
                 .getString(ClientRegistrationStore.key(TARGET) + ".revoke_status", ""));
     }
 
     @Test public void helperRevokesOnlyThisProviderAndPreservesDisabledChannels() throws Exception {
         var client = context.createPackageContext(TARGET, 0);
         var manager = client.getSystemService(NotificationManager.class);
-        String signer = NotificationDelegateCommand.signer(context, TARGET);
+        String signer = RootNotificationDelegation.signer(context, TARGET);
         manager.setNotificationDelegate("synthetic.other.delegate");
-        assertEquals("OTHER_DELEGATE", NotificationDelegateCommand.revoke(client, TARGET, uid,
+        assertEquals("OTHER_DELEGATE", NotificationDelegateCommand.revoke(services(client), TARGET, uid,
                 context.getApplicationInfo().uid, signer));
         assertEquals("synthetic.other.delegate", manager.getNotificationDelegate());
         manager.setNotificationDelegate(context.getPackageName());
@@ -622,18 +792,18 @@ public class RootNotificationDelegationTest {
         channel.setSound(null, null);
         manager.createNotificationChannel(channel);
         Shadows.shadowOf(manager).setNotificationsEnabled(false);
-        assertEquals("SIGNER_CHANGED", NotificationDelegateCommand.revoke(client, TARGET, uid,
+        assertEquals("SIGNER_CHANGED", NotificationDelegateCommand.revoke(services(client), TARGET, uid,
                 context.getApplicationInfo().uid, "00"));
-        assertEquals("UID_MISMATCH", NotificationDelegateCommand.revoke(client, TARGET, uid + 100000,
+        assertEquals("UID_MISMATCH", NotificationDelegateCommand.revoke(services(client), TARGET, uid + 100000,
                 context.getApplicationInfo().uid, signer));
         assertEquals(context.getPackageName(), manager.getNotificationDelegate());
-        assertEquals("REVOKED", NotificationDelegateCommand.revoke(client, TARGET, uid,
+        assertEquals("REVOKED", NotificationDelegateCommand.revoke(services(client), TARGET, uid,
                 context.getApplicationInfo().uid, signer));
         assertNull(manager.getNotificationDelegate());
         assertFalse(manager.areNotificationsEnabled());
         assertEquals(0, manager.getNotificationChannel("messages").getImportance());
         assertNull(manager.getNotificationChannel("messages").getSound());
-        assertEquals("NOT_DELEGATED", NotificationDelegateCommand.revoke(client, TARGET, uid,
+        assertEquals("NOT_DELEGATED", NotificationDelegateCommand.revoke(services(client), TARGET, uid,
                 context.getApplicationInfo().uid, signer));
     }
 
@@ -656,8 +826,8 @@ public class RootNotificationDelegationTest {
         RootNotificationDelegation.setEnabled(context, false, command -> {
             assertTrue(command.contains("REVOKE"));
             revocations.incrementAndGet();
-            var result = NotificationDelegateCommand.revoke(client, TARGET, uid,
-                    context.getApplicationInfo().uid, NotificationDelegateCommand.signer(context, TARGET));
+            var result = NotificationDelegateCommand.revoke(services(client), TARGET, uid,
+                    context.getApplicationInfo().uid, RootNotificationDelegation.signer(context, TARGET));
             Shadows.shadowOf(providerManager).setCanNotifyAsPackage(TARGET, false);
             return result;
         }).get(5, java.util.concurrent.TimeUnit.SECONDS);
@@ -676,8 +846,8 @@ public class RootNotificationDelegationTest {
             assertTrue(command.contains(TARGET));
             assertFalse(command.contains("REVOKE"));
             grants.incrementAndGet();
-            var result = NotificationDelegateCommand.configure(client, TARGET, uid,
-                    context.getApplicationInfo().uid, NotificationDelegateCommand.signer(context, TARGET));
+            var result = NotificationDelegateCommand.configure(services(client), TARGET, uid,
+                    context.getApplicationInfo().uid, RootNotificationDelegation.signer(context, TARGET));
             Shadows.shadowOf(providerManager).setCanNotifyAsPackage(TARGET, true);
             return result;
         }).get(5, java.util.concurrent.TimeUnit.SECONDS);
@@ -714,8 +884,8 @@ public class RootNotificationDelegationTest {
             assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS));
             var disabled = RootNotificationDelegation.setEnabled(context, false, command -> {
                 assertTrue(grant.isDone());
-                return NotificationDelegateCommand.revoke(client, TARGET, uid, context.getApplicationInfo().uid,
-                        NotificationDelegateCommand.signer(context, TARGET));
+                return NotificationDelegateCommand.revoke(services(client), TARGET, uid, context.getApplicationInfo().uid,
+                        RootNotificationDelegation.signer(context, TARGET));
             });
             finish.countDown();
             disabled.get(5, java.util.concurrent.TimeUnit.SECONDS);

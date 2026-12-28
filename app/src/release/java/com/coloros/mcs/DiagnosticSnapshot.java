@@ -37,7 +37,7 @@ final class DiagnosticSnapshot {
         put(root, "network", network(context));
         put(root, "power", power(context));
         put(root, "zygisk", zygisk(context));
-        put(root, "clients", clients(state));
+        put(root, "clients", clients(context, state));
         put(root, "delegation", delegation(state));
         put(root, "publishDiagnostic", publishDiagnostic(state));
         put(root, "sdkInput", sdkInput(context));
@@ -246,7 +246,7 @@ final class DiagnosticSnapshot {
         return item;
     }
 
-    private static JSONArray clients(ReleaseDashboardState state) {
+    private static JSONArray clients(Context context, ReleaseDashboardState state) {
         var result = new JSONArray();
         for (var client : state.clients) {
             var item = new JSONObject();
@@ -255,6 +255,15 @@ final class DiagnosticSnapshot {
             put(item, "state", client.stateLabel());
             put(item, "accepted", client.accepted());
             put(item, "reregisterRequested", client.reregisterRequested());
+            put(item, "verifiedSdkSubmissionAt",
+                    ClientRegistrationStore.lastVerifiedRegistrationSubmissionAt(context, client.app(), client.mini()));
+            var callback = ClientRegistrationStore.callbackDiagnostic(context, client.app(), client.mini());
+            put(item, "callbackResult", callback.result());
+            put(item, "callbackStage", callback.stage());
+            put(item, "callbackFailure", callback.failureType());
+            put(item, "callbackAttemptedAt", callback.attemptedAt());
+            // Dispatch accepted by Android is not proof of SDK consumption.
+            put(item, "sdkCallbackReceiptVerified", false);
             put(item, "supported", client.supported());
             put(item, "targetMissing", client.targetMissing());
             put(item, "notified", client.notified());

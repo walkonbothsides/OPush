@@ -1,8 +1,8 @@
 id=opush_zygisk
 opushProfiles=oplus,find_n6
 name=OPush 伪装模块
-version=v1.0.14
-versionCode=10014
+version=v1.1.0
+versionCode=10100
 author=walkonbothsides
 description=OPlus/OPPO property compatibility mask
 updateJson=https://github.com/walkonbothsides/OPush/releases/latest/download/OPush-Zygisk-update.json
