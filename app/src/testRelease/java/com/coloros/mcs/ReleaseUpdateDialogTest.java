@@ -25,6 +25,11 @@ import org.robolectric.util.ReflectionHelpers;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 33)
 public class ReleaseUpdateDialogTest {
+    // These legacy layout and motion assertions exercise the explicitly selected Classic style.
+    @org.junit.Before public void selectClassicStyle() {
+        ReleaseAppearance.setStyle(org.robolectric.RuntimeEnvironment.getApplication(), ReleaseAppearance.Style.CLASSIC);
+    }
+
     @org.junit.Rule public final RealComposeClock compose = new RealComposeClock();
     static final ReleaseUpdate.Update CANDIDATE = new ReleaseUpdate.Update("1.0.15", 10,
             "https://github.com/walkonbothsides/OPush/releases/tag/v1.0.15",

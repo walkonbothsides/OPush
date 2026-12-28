@@ -67,7 +67,7 @@
     <string name="c17_notification_settings">通知设置</string>
     <string name="c17_time_set">已设置推送时段</string>
     <string name="c17_not_registered">未登记</string>
-    <string name="c17_reregister">注销后重新注册</string>
+    <string name="c17_reregister">请求重新注册</string>
     <string name="c17_connection_group">连接</string>
     <string name="c17_notifications_group">通知</string>
     <string name="c17_delegate">通知委托</string>

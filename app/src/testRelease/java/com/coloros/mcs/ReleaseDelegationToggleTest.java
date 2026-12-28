@@ -20,6 +20,11 @@ import org.robolectric.shadows.ShadowDialog;
 @Config(sdk = 33)
 @LooperMode(LooperMode.Mode.PAUSED)
 public class ReleaseDelegationToggleTest {
+    // These legacy layout and motion assertions exercise the explicitly selected Classic style.
+    @org.junit.Before public void selectClassicStyle() {
+        ReleaseAppearance.setStyle(org.robolectric.RuntimeEnvironment.getApplication(), ReleaseAppearance.Style.CLASSIC);
+    }
+
     @Rule public MotionProbe probe = new MotionProbe();
     @Test @Config(qualifiers = "zh-rCN")
     public void delegationRequiresSwitchTouchAndConfirmationToDisable() {

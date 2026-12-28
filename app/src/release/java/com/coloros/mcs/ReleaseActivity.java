@@ -861,6 +861,7 @@ public final class ReleaseActivity extends androidx.activity.ComponentActivity {
 
     private ConsoleStatus composeStatus;
     private ConsoleApps composeApps;
+    private AppMetadataCache appMetadata;
     private ConsoleAppDetail composeDetail;
     private ReleaseDashboardState.Client detailClient;
 
@@ -960,8 +961,11 @@ public final class ReleaseActivity extends androidx.activity.ComponentActivity {
     }
 
     private ConsoleApps createAppsPresenter(ReleaseDashboardState state) {
+        if (appMetadata == null) appMetadata = new AppMetadataCache(this, () -> {
+            if (composeApps != null) composeApps.refreshMetadata();
+        });
         return new ConsoleApps(this, state, appQuery, selectedFilter, selectedProvider,
-                this::applicationName, q -> appQuery = q, f -> {
+                appMetadata, q -> appQuery = q, f -> {
                     selectedFilter = f;
                     getPreferences(MODE_PRIVATE).edit().putString(SELECTED_FILTER, f.name()).apply();
                 }, p -> {
@@ -1355,7 +1359,7 @@ public final class ReleaseActivity extends androidx.activity.ComponentActivity {
     }
 
     private void requestClientReregistration(ReleaseDashboardState.Client client) {
-        confirmAction("注销后重新注册？",
+        confirmAction("请求重新注册？",
                 "只记录重注册请求并尝试打开应用，不代表 SDK 已提交注册。"
                         + (android.os.Build.VERSION.SDK_INT >= 34
                         ? "Android 14 及以上无法由 OPush 重启其他应用。"
@@ -1452,6 +1456,7 @@ public final class ReleaseActivity extends androidx.activity.ComponentActivity {
         finishPageMotion();
         zygiskWorker.shutdownNow();
         iconPreviewWorker.shutdownNow();
+        if (appMetadata != null) appMetadata.close();
         super.onDestroy();
     }
 

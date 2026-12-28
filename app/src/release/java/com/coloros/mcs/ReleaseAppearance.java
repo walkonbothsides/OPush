@@ -24,7 +24,7 @@ final class ReleaseAppearance {
     // Separate key: changing component style must never overwrite theme mode or wallpaper.
     static Style style(Context context) {
         String value = context.getSharedPreferences(SETTINGS, Context.MODE_PRIVATE)
-                .getString("ui_style", Style.CLASSIC.name());
+                .getString("ui_style", Style.COUI.name());
         return Style.COUI.name().equals(value) ? Style.COUI : Style.CLASSIC;
     }
 

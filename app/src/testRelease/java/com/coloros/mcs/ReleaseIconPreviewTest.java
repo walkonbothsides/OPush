@@ -29,6 +29,11 @@ import org.robolectric.annotation.GraphicsMode;
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = 33, qualifiers = "w360dp-h640dp-xxhdpi")
 public class ReleaseIconPreviewTest {
+    // These legacy layout and motion assertions exercise the explicitly selected Classic style.
+    @org.junit.Before public void selectClassicStyle() {
+        ReleaseAppearance.setStyle(org.robolectric.RuntimeEnvironment.getApplication(), ReleaseAppearance.Style.CLASSIC);
+    }
+
     @Test public void previewShowsAllModesAndWaitsForTheFirstNotification() throws Exception {
         var context = RuntimeEnvironment.getApplication();
         String app = "synthetic.icon.preview";

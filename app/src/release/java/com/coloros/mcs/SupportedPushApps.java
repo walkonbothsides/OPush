@@ -62,38 +62,41 @@ final class SupportedPushApps {
         }
     }
 
+    static final int METADATA_FLAGS = PackageManager.GET_SERVICES | PackageManager.GET_RECEIVERS
+            | PackageManager.GET_PROVIDERS | PackageManager.GET_ACTIVITIES
+            | PackageManager.MATCH_DISABLED_COMPONENTS
+            | PackageManager.MATCH_DISABLED_UNTIL_USED_COMPONENTS;
+
     /** Component evidence identifies bundled SDKs, not which route delivered a message. */
     static Set<Provider> providers(Context context, String app) {
-        Set<Provider> result = java.util.EnumSet.noneOf(Provider.class);
         try {
-            var info = context.getPackageManager().getPackageInfo(app,
-                    PackageManager.GET_SERVICES | PackageManager.GET_RECEIVERS
-                            | PackageManager.GET_PROVIDERS | PackageManager.GET_ACTIVITIES
-                            | PackageManager.MATCH_DISABLED_COMPONENTS
-                            | PackageManager.MATCH_DISABLED_UNTIL_USED_COMPONENTS);
-            Set<String> components = new java.util.HashSet<>();
-            addComponentNames(components, info.services);
-            addComponentNames(components, info.receivers);
-            addComponentNames(components, info.providers);
-            addComponentNames(components, info.activities);
-            boolean sharedAgoo = false;
-            for (String name : components) {
-                for (var provider : Provider.values()) {
-                    if (provider.matches(name)) result.add(provider);
-                }
-                // U-Push also uses Agoo/ACCS internally. Shared transport alone
-                // must not be reported as a second independent provider.
-                if (name.startsWith("org.android.agoo.") || name.startsWith("com.taobao.agoo."))
-                    sharedAgoo = true;
-            }
-            if (sharedAgoo && !result.contains(Provider.UMENG)) result.add(Provider.ALIBABA);
+            return providers(context.getPackageManager().getPackageInfo(app, METADATA_FLAGS));
         } catch (PackageManager.NameNotFoundException | RuntimeException ignored) {
-            // Removed or hidden packages stay unclassified; do not guess from the app name.
+            return java.util.EnumSet.of(Provider.UNKNOWN);
         }
+    }
+
+    static Set<Provider> providers(android.content.pm.PackageInfo info) {
+        Set<Provider> result = java.util.EnumSet.noneOf(Provider.class);
+        Set<String> components = new java.util.HashSet<>();
+        addComponentNames(components, info.services);
+        addComponentNames(components, info.receivers);
+        addComponentNames(components, info.providers);
+        addComponentNames(components, info.activities);
+        boolean sharedAgoo = false;
+        for (String name : components) {
+            for (var provider : Provider.values()) {
+                if (provider.matches(name)) result.add(provider);
+            }
+            // U-Push also uses Agoo/ACCS internally. Shared transport alone
+            // must not be reported as a second independent provider.
+            if (name.startsWith("org.android.agoo.") || name.startsWith("com.taobao.agoo."))
+                sharedAgoo = true;
+        }
+        if (sharedAgoo && !result.contains(Provider.UMENG)) result.add(Provider.ALIBABA);
         if (result.isEmpty()) result.add(Provider.UNKNOWN);
         return result;
     }
-
     private static void addComponentNames(Set<String> names,
             android.content.pm.ComponentInfo[] components) {
         if (components == null) return;

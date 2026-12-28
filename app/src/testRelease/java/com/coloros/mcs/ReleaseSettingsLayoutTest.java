@@ -17,6 +17,11 @@ import org.robolectric.annotation.Config;
 @Config(sdk = 35, qualifiers = "zh-rCN-w450dp-h800dp-notnight")
 @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
 public class ReleaseSettingsLayoutTest {
+    // These legacy layout and motion assertions exercise the explicitly selected Classic style.
+    @org.junit.Before public void selectClassicStyle() {
+        ReleaseAppearance.setStyle(org.robolectric.RuntimeEnvironment.getApplication(), ReleaseAppearance.Style.CLASSIC);
+    }
+
     @org.junit.Rule public final LegacySettingsClock clock=new LegacySettingsClock();
     private void sync(){ settleMotion();clock.awaitComposition(); }
     private void show(View root,String... labels){sync();for(var l:labels)assertTrue("Missing: "+l,ConsoleSemantics.has(root,l));}

@@ -19,10 +19,12 @@ import io.github.suqi8.coui.kmp.basic.ListPopupColumn
 import io.github.suqi8.coui.kmp.basic.PopupPositionProvider
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.overlay.OverlayListPopup
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextStyle
@@ -34,6 +36,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.ui.res.stringResource
 import com.coloros.mcs.coloros.*
 import io.github.suqi8.coui.kmp.basic.TopAppBarSearchBar
+import io.github.suqi8.coui.kmp.basic.SearchBarDefaults
 import io.github.suqi8.coui.kmp.basic.topAppBarSearchContent
 import io.github.suqi8.coui.kmp.basic.topAppBarSearchResults
 import io.github.suqi8.coui.kmp.basic.FloatingNavigationBarScrim
@@ -59,7 +62,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.utils.rememberCOUIFlingBehavior
 import java.util.Locale
 import java.util.function.Consumer
-import java.util.function.Function
+
 
 @Composable
 private fun AppFilterMenu(labels: List<String>, counts: List<Int>, selected: Int, tag:String, onSelect: (Int) -> Unit) {
@@ -104,9 +107,9 @@ private fun AppFilterMenu(labels: List<String>, counts: List<Int>, selected: Int
 
 /** COUI application inventory: use independent native cards rather than preference rows.
  * The badge is only a visual projection of the existing stateLabel, not a new state machine. */
-@Composable private fun CouiAppCard(client:ReleaseDashboardState.Client,label:String,providers:Set<SupportedPushApps.Provider>,onClick:()->Unit) {
+@Composable private fun CouiAppCard(client:ReleaseDashboardState.Client,label:String,providers:Set<SupportedPushApps.Provider>,pageInset:Dp,onClick:()->Unit) {
     Card(
-        modifier=Modifier.fillMaxWidth().padding(horizontal=12.dp).padding(bottom=8.dp)
+        modifier=Modifier.fillMaxWidth().padding(horizontal=pageInset).padding(bottom=8.dp)
             .testTag("coui-app-card:"+client.scopeId()),
         insideMargin=PaddingValues(start=12.dp,end=14.dp,top=10.dp,bottom=10.dp),
         showIndication=true,pressFeedbackType=PressFeedbackType.Sink,onClick=onClick
@@ -152,12 +155,8 @@ private fun AppFilterMenu(labels: List<String>, counts: List<Int>, selected: Int
                 itemVerticalAlignment=Alignment.CenterVertically
             ){
                 identified.forEach{provider->
-                    TagView(text=provider.label,
-                        modifier=Modifier.heightIn(min=22.dp).testTag("coui-app-sdk:"+client.scopeId()+":"+provider.name),
-                        shape=SquircleShape(6.dp,COUIRoundCorner.UnspecifiedWeight),
-                        colors=TagViewDefaults.tagViewColors(containerColor=COUITheme.colorScheme.secondaryVariant,
-                            contentColor=COUITheme.colorScheme.labelSecondary),
-                        textSize=11.dp,insideMargin=PaddingValues(horizontal=6.dp,vertical=3.dp))
+                    CouiAppTag(provider.label,"coui-app-sdk:"+client.scopeId()+":"+provider.name,
+                        COUITheme.colorScheme.secondaryVariant,COUITheme.colorScheme.labelSecondary)
                 }
             }
         }
@@ -173,7 +172,12 @@ private fun AppFilterMenu(labels: List<String>, counts: List<Int>, selected: Int
         "等待重新注册","已暂停" -> colorResource(R.color.opush_warning_soft) to colorResource(R.color.opush_warning)
         else -> colors.secondaryVariant to colors.labelSecondary
     }
-    TagView(text=label,modifier=Modifier.testTag("coui-app-status:"+client.scopeId()),
+    CouiAppTag(label,"coui-app-status:"+client.scopeId(),background,foreground)
+}
+
+/** Status and SDK pills share their sizing so the two rows remain visually consistent. */
+@Composable private fun CouiAppTag(label:String,tag:String,background:Color,foreground:Color){
+    TagView(text=label,modifier=Modifier.heightIn(min=22.dp).testTag(tag),
         shape=SquircleShape(6.dp,COUIRoundCorner.UnspecifiedWeight),
         colors=TagViewDefaults.tagViewColors(containerColor=background,contentColor=foreground),
         textSize=11.dp,insideMargin=PaddingValues(horizontal=6.dp,vertical=3.dp))
@@ -185,7 +189,7 @@ internal class ConsoleApps(
     query:String,
     filter:ReleaseDashboardState.ClientFilter,
     provider:SupportedPushApps.Provider?,
-    private val nameOf:Function<ReleaseDashboardState.Client,String>,
+    private val metadata:AppMetadataCache,
     private val onQuery:Consumer<String>,
     private val onFilter:Consumer<ReleaseDashboardState.ClientFilter>,
     private val onProvider:Consumer<SupportedPushApps.Provider?>,
@@ -198,15 +202,33 @@ internal class ConsoleApps(
     private var knownProviders by mutableStateOf(emptyMap<String,Set<SupportedPushApps.Provider>>())
     private var names by mutableStateOf(emptyMap<String,String>())
     private var matching by mutableStateOf(emptyMap<ReleaseDashboardState.ClientFilter,Set<String>>())
-    private fun setNamesAndProviders(state:ReleaseDashboardState) {
+    private fun refreshMatching(state:ReleaseDashboardState) {
         matching=ReleaseDashboardState.ClientFilter.values().associateWith { f -> state.filtered(f).map { it.scopeId() }.toSet() }
-        names=state.clients.associate { it.scopeId() to nameOf.apply(it) }
-        knownProviders=state.clients.map { it.app() }.distinct().associateWith{SupportedPushApps.providers(context,it).toSet()}
-        if(sdk!=null && knownProviders.values.none { sdk in it }){sdk=null;onProvider.accept(null)}
+    }
+    private fun packageSet()=clients.mapTo(linkedSetOf()){it.app()}
+    fun refreshMetadata() {
+        val packages=packageSet()
+        names=clients.associate { c ->
+            val label=metadata.get(c.app())?.label()?:c.app()
+            c.scopeId() to if(c.mini().isEmpty())label else "$label / ${c.mini()}"
+        }
+        knownProviders=packages.mapNotNull{p->metadata.get(p)?.let{p to it.providers()}}.toMap()
+        if(metadata.complete(packages) && sdk!=null && knownProviders.values.none { sdk in it }){
+            sdk=null;onProvider.accept(null)
+        }
     }
     private val context=context
-    init{setNamesAndProviders(seed)}
-    fun update(s:ReleaseDashboardState){if(s.clients!=clients){clients=s.clients.toList();setNamesAndProviders(s)}}
+    init{refreshMatching(seed);metadata.request(packageSet());refreshMetadata()}
+    fun update(s:ReleaseDashboardState){
+        if(s.clients!=clients){
+            val previous=clients.mapTo(linkedSetOf()){it.scopeId()}
+            clients=s.clients.toList()
+            refreshMatching(s)
+            if(previous!=clients.mapTo(linkedSetOf()){it.scopeId()}){
+                metadata.request(packageSet());refreshMetadata()
+            }
+        }
+    }
     private fun matches(c:ReleaseDashboardState.Client,f:ReleaseDashboardState.ClientFilter) =
         matching[f]?.contains(c.scopeId()) == true
     // Both skins read the same live package/filter/search model and invoke the same callbacks.
@@ -231,7 +253,10 @@ internal class ConsoleApps(
                     onExpandedChange={if(it)colorSearch=true else close()},cancelText=stringResource(R.string.c17_cancel),
                     label=stringResource(R.string.c17_app_search))
             },bottomBar={if(!colorSearch)bottom()}){
-            scope->Box(Modifier.fillMaxSize()){
+            scope->BoxWithConstraints(Modifier.fillMaxSize()){
+                // Use the same COUI responsive page inset as the native search capsule (16dp
+                // on phones). Keep cards and filter pills aligned when window width changes.
+                val pageInset=SearchBarDefaults.responsiveHorizontalPadding(maxWidth,LocalWindowInfo.current.containerDpSize.height)
                 val rows:@Composable (List<ReleaseDashboardState.Client>,androidx.compose.foundation.lazy.LazyListState,Modifier,Boolean)->Unit=
                     {visible,ls,modifier,showFilters ->
                         LazyColumn(state=ls,modifier=modifier.couiPageScroll(scope),contentPadding=scope.contentPadding,
@@ -239,7 +264,7 @@ internal class ConsoleApps(
                             if(showFilters)item(key="filters"){
                                 val providers = knownProviders.values.flatten().distinct().sorted()
                                 FlowRow(
-                                    Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=6.dp)
+                                    Modifier.fillMaxWidth().padding(horizontal=pageInset,vertical=6.dp)
                                         .padding(bottom=6.dp),
                                     horizontalArrangement=Arrangement.spacedBy(8.dp),
                                     verticalArrangement=Arrangement.spacedBy(8.dp)
@@ -273,7 +298,7 @@ internal class ConsoleApps(
                                 if (!showFilters) item(key="heading"){PreferenceCategory(title=stringResource(R.string.c17_results))}
                                 // Each row stays separately lazy, even in inventories of hundreds of packages.
                                 itemsIndexed(visible,key={_,c->c.scopeId()}) { _,c ->
-                                    CouiAppCard(c,names[c.scopeId()]?:c.app(),knownProviders[c.app()].orEmpty()){
+                                    CouiAppCard(c,names[c.scopeId()]?:c.app(),knownProviders[c.app()].orEmpty(),pageInset){
                                         focus.clearFocus();open.accept(c)
                                     }
                                 }

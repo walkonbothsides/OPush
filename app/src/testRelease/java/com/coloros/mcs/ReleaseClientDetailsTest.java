@@ -23,6 +23,11 @@ import java.time.Duration;
 @Config(sdk = 35, qualifiers = "zh-rCN-w400dp-h844dp-notnight")
 @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
 public class ReleaseClientDetailsTest {
+    // These legacy layout and motion assertions exercise the explicitly selected Classic style.
+    @org.junit.Before public void selectClassicStyle() {
+        ReleaseAppearance.setStyle(org.robolectric.RuntimeEnvironment.getApplication(), ReleaseAppearance.Style.CLASSIC);
+    }
+
     @org.junit.Rule public ClientDetailsClock compose = new ClientDetailsClock();
     private void ready() { compose.awaitComposition(); }
     private boolean has(View v, String label) { return ConsoleSemantics.has(v,label) || ClientDetailsProbe.hasEditable(v,label); }
@@ -209,7 +214,7 @@ public class ReleaseClientDetailsTest {
             assertFalse(has(root,"已检测到推送接收入口；实际可用性以应用注册和投递结果为准。"));
             assertTrue(has(root,"通知设置"));
             assertTrue(has(root,"失败时由推送服务发送"));
-            assertTrue(has(root,"注销后重新注册"));
+            assertTrue(has(root,"请求重新注册"));
             assertTrue(has(root,"Zygisk 伪装"));
             assertTrue(has(root,"测试应用应用图标"));
             assertTrue(has(root,"活跃"));
@@ -405,11 +410,11 @@ public class ReleaseClientDetailsTest {
             var root = activity.getWindow().getDecorView();
             ready(); click(root,"重注册测试");
             Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ReleaseUi.MOTION_PAGE_MS + 100L));
-            ready(); click(root,"注销后重新注册");
+            ready(); click(root,"请求重新注册");
             var dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog();
             assertNotNull(dialog);
             var decor = dialog.getWindow().getDecorView();
-            assertNotNull(text(decor, "注销后重新注册？"));
+            assertNotNull(text(decor, "请求重新注册？"));
             text(decor, "继续").performClick();
 
             var state = ClientRegistrationStore.state(context, app, "");

@@ -28,6 +28,11 @@ import org.robolectric.util.ReflectionHelpers;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 33)
 public class ReleaseMotionTest {
+    // These legacy layout and motion assertions exercise the explicitly selected Classic style.
+    @org.junit.Before public void selectClassicStyle() {
+        ReleaseAppearance.setStyle(org.robolectric.RuntimeEnvironment.getApplication(), ReleaseAppearance.Style.CLASSIC);
+    }
+
     @Rule public MotionProbe probe = new MotionProbe();
     @Test public void statusPageOmitsRemovedPingAndRuntimeSummary() {
         var controller = Robolectric.buildActivity(ReleaseActivity.class);

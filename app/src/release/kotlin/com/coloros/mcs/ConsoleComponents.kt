@@ -97,9 +97,11 @@ private object ClassicSettingsNoPressIndication : IndicationNodeFactory {
     override fun create(interactionSource: androidx.compose.foundation.interaction.InteractionSource):
         androidx.compose.ui.node.DelegatableNode = object : Modifier.Node() {}
 }
+private val LocalClassicSettings = staticCompositionLocalOf { false }
 internal fun settingsConsoleView(context:Context, block:@Composable () -> Unit) = consoleView(context) {
     if(coui) block()
-    else CompositionLocalProvider(LocalIndication provides ClassicSettingsNoPressIndication,content=block)
+    else CompositionLocalProvider(LocalIndication provides ClassicSettingsNoPressIndication,
+        LocalClassicSettings provides true,content=block)
 }
 internal fun consoleView(context: Context, block: @Composable () -> Unit) = ComposeView(context).apply {
     // Page views are removed by the navigator; dispose outgoing compositions when their animation ends.
@@ -147,8 +149,23 @@ internal val accent @Composable get() = if (coui) COUITheme.colorScheme.primary 
         .padding(vertical=6.dp), verticalAlignment=Alignment.CenterVertically) {
         if (icon!=null) { ConsoleIcon(icon); Spacer(Modifier.width(12.dp)) }
         ConsoleText(title,17,Modifier.weight(1f),weight=if(coui) FontWeight.Medium else FontWeight.Bold)
-        if (text.isNotEmpty()) { Spacer(Modifier.width(8.dp));ConsoleText(text,12,color=valueColor) }
-        if(trailing!=null) trailing() else { Spacer(Modifier.width(6.dp));ConsoleText("›",22,color=muted) }
+        // Keep a real, geometrically centered chevron rather than a differently sized
+        // font glyph whose baseline shifts its optical center relative to the value.
+        // Scope to Classic settings; COUI, app details and custom dropdowns are unchanged.
+        if (LocalClassicSettings.current && trailing == null) {
+            Spacer(Modifier.width(8.dp))
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                if (text.isNotEmpty()) {
+                    ConsoleText(text,12,Modifier.testTag("classic-setting-value:$title"),color=valueColor)
+                    Spacer(Modifier.width(6.dp))
+                }
+                ConsoleIcon(R.drawable.ic_client_next,size=18.dp,tint=muted,
+                    modifier=Modifier.testTag("classic-setting-arrow:$title"))
+            }
+        } else {
+            if (text.isNotEmpty()) { Spacer(Modifier.width(8.dp));ConsoleText(text,12,color=valueColor) }
+            if(trailing!=null) trailing() else { Spacer(Modifier.width(6.dp));ConsoleText("›",22,color=muted) }
+        }
     }
 }
 @Composable internal fun ConsoleSwitchRow(title:String, icon:Int, value:Boolean, enabled:Boolean=true, detail:String="", badge:String="", action:(Boolean)->Unit){

@@ -67,7 +67,7 @@
     <string name="c17_notification_settings">Notification settings</string>
     <string name="c17_time_set">Delivery hours set</string>
     <string name="c17_not_registered">Not registered</string>
-    <string name="c17_reregister">Unregister and register again</string>
+    <string name="c17_reregister">Request re-registration</string>
     <string name="c17_connection_group">Connection</string>
     <string name="c17_notifications_group">Notifications</string>
     <string name="c17_delegate">Notification delegation</string>

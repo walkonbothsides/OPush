@@ -20,6 +20,11 @@ import org.robolectric.util.ReflectionHelpers;
 @Config(sdk=35,qualifiers="zh-rCN-w320dp-h568dp-notnight")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public class ClassicPrimaryMotionTest {
+    // These legacy layout and motion assertions exercise the explicitly selected Classic style.
+    @org.junit.Before public void selectClassicStyle() {
+        ReleaseAppearance.setStyle(org.robolectric.RuntimeEnvironment.getApplication(), ReleaseAppearance.Style.CLASSIC);
+    }
+
     @Rule public final RealComposeClock compose=new RealComposeClock();
     private static ScrollView page(ReleaseActivity a){return ReflectionHelpers.getField(a,"scroll");}
     private static View header(ReleaseActivity a){return ReflectionHelpers.getField(a,"header");}

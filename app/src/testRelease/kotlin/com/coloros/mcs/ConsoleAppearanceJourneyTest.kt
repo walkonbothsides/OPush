@@ -30,6 +30,7 @@ class ConsoleAppearanceJourneyTest {
     }
     @Test fun launcherSettingsAppearance_twoIndependentPreferencesAndNavigation() {
         val app=ApplicationProvider.getApplicationContext<Context>()
+        ReleaseAppearance.setStyle(app,ReleaseAppearance.Style.CLASSIC)
         app.getSharedPreferences(ReleaseServiceController.STATE,Context.MODE_PRIVATE).edit().putBoolean("enabled",false).commit()
         Settings.Global.putFloat(app.contentResolver,Settings.Global.ANIMATOR_DURATION_SCALE,0f)
         val launcher=app.packageManager.getLaunchIntentForPackage(app.packageName)?:error("Missing launcher")

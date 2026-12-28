@@ -14,6 +14,11 @@ import org.robolectric.annotation.GraphicsMode;
 @Config(sdk = 35, qualifiers = "zh-rCN-w450dp-h800dp-notnight")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public class ReleaseWallpaperTest {
+    // These legacy layout and motion assertions exercise the explicitly selected Classic style.
+    @org.junit.Before public void selectClassicStyle() {
+        ReleaseAppearance.setStyle(org.robolectric.RuntimeEnvironment.getApplication(), ReleaseAppearance.Style.CLASSIC);
+    }
+
     @org.junit.Rule public final RealComposeClock clock=new RealComposeClock();
     private boolean composeHas(android.view.View root,String label){clock.awaitComposition();return ConsoleSemantics.has(root,label);}
     private void composeClick(android.view.View root,String label){clock.awaitComposition();assertTrue(label,ConsoleSemantics.click(root,label));clock.awaitComposition();}

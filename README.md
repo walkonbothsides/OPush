@@ -83,3 +83,7 @@
 - [Mangi-11](https://github.com/Mangi-11)
 - [wzn556/NotifyMe](https://github.com/wzn556/NotifyMe-Tutorials/wiki) 
 - [toorux](https://github.com/toorux?tab=repositories) 绘制了应用图标。
+
+### 可选 APK 体积优化
+
+使用项目要求的 Android SDK、NDK 和 vendor 子模块构建时，可通过 `./gradlew :app:assembleRelease -PopushShrinkRelease=true` 启用保守 R8 shrink-only。此模式不混淆、不优化代码、不裁剪资源，保留应用入口、JNI、通知委托及原版字体。默认关闭；首次构建需正常获取 Compose mapping 工具依赖，发布前请验证实际设备上的注册、推送与 Root 委托功能。

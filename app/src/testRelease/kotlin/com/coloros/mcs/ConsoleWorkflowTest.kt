@@ -39,6 +39,27 @@ class ConsoleWorkflowTest {
         if(v is ViewGroup)for(i in 0 until v.childCount)editor(v.getChildAt(i),name)?.let{return it}
         return null
     }
+    @Test fun classicSettingsValuesAndVectorChevronsShareACenterAndEndColumn(){
+        start(ReleaseAppearance.Style.CLASSIC).use{s->
+            nav(s,"设置")
+            val titles=listOf("设备与权限","通知转发","通知图标","外观","高级设置","检查更新","关于")
+            val arrows=titles.map {
+                ui.onNodeWithTag("classic-setting-arrow:$it",useUnmergedTree=true).fetchSemanticsNode().boundsInRoot
+            }
+            val right=arrows.first().right
+            arrows.forEach {
+                assertEquals(right,it.right,1f)
+                assertEquals(it.width,it.height,1f)
+            }
+            for(title in listOf("通知转发","通知图标")){
+                val arrow=ui.onNodeWithTag("classic-setting-arrow:$title",useUnmergedTree=true).fetchSemanticsNode().boundsInRoot
+                val value=ui.onNodeWithTag("classic-setting-value:$title",useUnmergedTree=true).fetchSemanticsNode().boundsInRoot
+                assertEquals(arrow.center.y,value.center.y,1f)
+                assertTrue(value.right<arrow.left)
+            }
+        }
+    }
+
     @Test fun regionChoicesRequireExplicitSaveAndStayInline() = checkRegion(ReleaseAppearance.Style.CLASSIC)
     @Test fun couiRegionRequiresExplicitSave() = checkRegion(ReleaseAppearance.Style.COUI)
     private fun checkRegion(style:ReleaseAppearance.Style){
@@ -210,6 +231,7 @@ class ConsoleWorkflowTest {
         fixture("synthetic.coui.getui","其他渠道测试应用","com.igexin.sdk.PushService",false)
         start(ReleaseAppearance.Style.COUI).use{s->
             nav(s,"应用")
+            ui.waitUntil(5000){listOf("已登记测试应用","未登记测试应用","其他渠道测试应用").all{ui.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty()}}
             label("已登记测试应用").assertExists();label("未登记测试应用").assertExists();label("其他渠道测试应用").assertExists()
             label("筛选").assertDoesNotExist()
             val status=ui.onNodeWithTag("coui-filter-status")
@@ -220,7 +242,13 @@ class ConsoleWorkflowTest {
             assertEquals(sb.center.y,pb.center.y,1f)
             assertTrue(pb.left>sb.right)
             val tag="synthetic.coui.tpns.a"+0.toChar()
-            ui.onNodeWithTag("coui-app-card:"+tag,useUnmergedTree=true).assertExists()
+            val firstCard=ui.onNodeWithTag("coui-app-card:"+tag,useUnmergedTree=true)
+            firstCard.assertExists()
+            val cardBounds=firstCard.fetchSemanticsNode().boundsInRoot
+            val searchBounds=ui.onNode(hasSetTextAction(),useUnmergedTree=true).fetchSemanticsNode().boundsInRoot
+            assertEquals("filter and card must share the left inset",sb.left,cardBounds.left,1f)
+            assertEquals("search and card must share the left inset",searchBounds.left,cardBounds.left,1f)
+            assertEquals("search and card must share the right inset",searchBounds.right,cardBounds.right,1f)
             val icon=ui.onNodeWithTag("coui-app-icon:"+tag,useUnmergedTree=true).fetchSemanticsNode().boundsInRoot
             assertTrue("48dp icon required",icon.width>=48f&&icon.height>=48f)
             ui.onNodeWithTag("coui-app-status:"+tag,useUnmergedTree=true).assertExists()
@@ -233,6 +261,8 @@ class ConsoleWorkflowTest {
             val ub=umeng.fetchSemanticsNode().boundsInRoot
             assertTrue("SDK must occupy a separate row below status",tb.top>=badge.bottom-1f)
             assertEquals(tb.center.y,ub.center.y,1f)
+            assertEquals("Status and SDK pill heights must match",badge.height,tb.height,1f)
+            assertEquals("All SDK pill heights must match",tb.height,ub.height,1f)
             assertTrue("SDK badges must have separate geometry",ub.left>tb.right)
             ui.onNode(hasAnyAncestor(hasTestTag("coui-app-sdk:synthetic.coui.getui"+0.toChar()+":GETUI")) and hasText("个推"),useUnmergedTree=true).assertExists()
             ui.onNodeWithText("TPNS · 友盟").assertDoesNotExist()
@@ -258,7 +288,7 @@ class ConsoleWorkflowTest {
     @Test fun colorOsAppSearchIsLinkedAndOpensRealClientDetails(){
         val id=installSyntheticClient()
         start(ReleaseAppearance.Style.COUI).use{s->
-            nav(s,"应用");label("筛选").assertDoesNotExist()
+            nav(s,"应用");ui.waitUntil(5000){ui.onAllNodesWithText("测试应用").fetchSemanticsNodes().isNotEmpty()};label("筛选").assertDoesNotExist()
             ui.onNodeWithTag("coui-app-sdk:synthetic.compose.client"+0.toChar(),useUnmergedTree=true).assertDoesNotExist()
             label("全部状态").performClick()
             ui.onNodeWithText("未注册  ", substring = true).performClick()
@@ -278,7 +308,7 @@ class ConsoleWorkflowTest {
     @Test fun clientListSearchOpensAlwaysVisibleRegistrationAndReturnsToSearch(){
         val id=installSyntheticClient()
         start().use{s->
-            nav(s,"应用");ui.onNodeWithContentDescription("应用名称或包名").performTextInput("nomatch")
+            nav(s,"应用");ui.waitUntil(5000){ui.onAllNodesWithText("测试应用").fetchSemanticsNodes().isNotEmpty()};ui.onNodeWithContentDescription("应用名称或包名").performTextInput("nomatch")
             label("没有匹配的应用").assertExists()
             ui.onNodeWithContentDescription("清空搜索").performClick()
             ui.onNodeWithContentDescription("应用名称或包名").performTextInput("synthetic")

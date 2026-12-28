@@ -16,6 +16,19 @@ import org.robolectric.annotation.Config;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 33)
 public class ReleaseAppearanceTest {
+    @Test public void defaultStyleIsCouiAndExplicitStyleRemainsIndependent() {
+        var app = RuntimeEnvironment.getApplication();
+        assertEquals(ReleaseAppearance.Style.COUI, ReleaseAppearance.style(app));
+        assertEquals(ReleaseAppearance.Mode.SYSTEM, ReleaseAppearance.get(app));
+        ReleaseAppearance.setStyle(app, ReleaseAppearance.Style.CLASSIC);
+        ReleaseAppearance.set(app, ReleaseAppearance.Mode.DARK);
+        assertEquals(ReleaseAppearance.Style.CLASSIC, ReleaseAppearance.style(app));
+        assertEquals(ReleaseAppearance.Mode.DARK, ReleaseAppearance.get(app));
+        ReleaseAppearance.setStyle(app, ReleaseAppearance.Style.COUI);
+        assertEquals(ReleaseAppearance.Style.COUI, ReleaseAppearance.style(app));
+        assertEquals(ReleaseAppearance.Mode.DARK, ReleaseAppearance.get(app));
+    }
+
     @Test @Config(qualifiers = "notnight")
     public void defaultFollowsSystemAndSettingDarkAppliesBeforeThemeCreation() {
         var app = RuntimeEnvironment.getApplication();

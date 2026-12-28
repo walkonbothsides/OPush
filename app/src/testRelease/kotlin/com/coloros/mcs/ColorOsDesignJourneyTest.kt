@@ -21,7 +21,7 @@ class ColorOsDesignJourneyTest {
     @get:Rule val compose=createEmptyComposeRule()
     @Test fun settingsHasNoSearchAndAppearanceRouteStillWorks(){
         val app=ApplicationProvider.getApplicationContext<Context>()
-        ReleaseAppearance.setStyle(app,ReleaseAppearance.Style.COUI)
+        assertEquals(ReleaseAppearance.Style.COUI,ReleaseAppearance.style(app))
         app.getSharedPreferences(ReleaseServiceController.STATE,0).edit().putBoolean("enabled",false).commit()
         Settings.Global.putFloat(app.contentResolver,Settings.Global.ANIMATOR_DURATION_SCALE,0f)
         val launch=app.packageManager.getLaunchIntentForPackage(app.packageName)!!

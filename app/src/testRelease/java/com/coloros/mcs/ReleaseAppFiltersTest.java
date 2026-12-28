@@ -21,6 +21,11 @@ import org.robolectric.util.ReflectionHelpers;
 @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
 @LooperMode(LooperMode.Mode.PAUSED)
 public class ReleaseAppFiltersTest {
+    // These legacy layout and motion assertions exercise the explicitly selected Classic style.
+    @org.junit.Before public void selectClassicStyle() {
+        ReleaseAppearance.setStyle(org.robolectric.RuntimeEnvironment.getApplication(), ReleaseAppearance.Style.CLASSIC);
+    }
+
     @Rule public RealComposeClock compose = new RealComposeClock();
 
     @Test public void statusRowAndProviderRowToggleIndependentlyWithoutAnAllChip() throws Exception {

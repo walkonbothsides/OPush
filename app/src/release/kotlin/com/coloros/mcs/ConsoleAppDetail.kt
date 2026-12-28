@@ -120,7 +120,7 @@ internal class ConsoleAppDetail(private val context:Context, initial:ReleaseDash
                 RegistrationDiagnostics(diagnostics)
             }
             ConsoleDivider()
-            ConsoleRow("注销后重新注册",R.drawable.ic_client_refresh,onClick={register.run()})
+            ConsoleRow("请求重新注册",R.drawable.ic_client_refresh,onClick={register.run()})
         }
     }
 }

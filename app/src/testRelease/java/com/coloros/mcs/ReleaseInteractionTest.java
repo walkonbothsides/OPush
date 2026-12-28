@@ -19,6 +19,11 @@ import org.robolectric.util.ReflectionHelpers;
 @Config(sdk = 33)
 @LooperMode(LooperMode.Mode.PAUSED)
 public class ReleaseInteractionTest {
+    // These legacy layout and motion assertions exercise the explicitly selected Classic style.
+    @org.junit.Before public void selectClassicStyle() {
+        ReleaseAppearance.setStyle(org.robolectric.RuntimeEnvironment.getApplication(), ReleaseAppearance.Style.CLASSIC);
+    }
+
     @Rule public MotionProbe probe = new MotionProbe();
     @Test public void switchPersistsImmediatelyAndKeepsItsMovingThumbUntilAnimationEnds() throws Exception {
         withSettings(1f, true, activity -> {
