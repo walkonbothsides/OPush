@@ -13,7 +13,7 @@ import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 32)
+@Config(sdk = 33)
 public class ReleaseForegroundNotificationTest {
     @Test public void sharedNotificationFollowsOnlyTheLiveSession() {
         var endpoint = Robolectric.buildService(CompatibilityService.class).create();

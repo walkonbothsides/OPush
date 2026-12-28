@@ -20,7 +20,7 @@ import org.robolectric.annotation.Config;
 
 /** Local Parcel/manifest contract tests. These do NOT establish remote or official SDK IPC. */
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 32)
+@Config(sdk = 33)
 public class McsEntryServiceTest {
     private McsEntryService service;
     private IBinder binder;

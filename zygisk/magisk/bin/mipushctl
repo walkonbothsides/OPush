@@ -24,9 +24,10 @@ rule() {
     prefix=$1 entry=$2
     ensure
     # Replace both forms so enabling a package also removes an older deny rule.
-    awk -v entry="$entry" '$0 != entry && $0 != "-" entry {print}' \
+    awk -v entry="$entry" '$0 != entry && $0 != "-" entry &&
+        tolower($0) !~ /^[[:space:]]*rules_explicit[[:space:]]*=/ {print}' \
         "$CONFIG" > "$CONFIG_DIR/app.conf.tmp.$$"
-    printf '%s%s\n' "$prefix" "$entry" >> "$CONFIG_DIR/app.conf.tmp.$$"
+    printf '%s%s\nrules_explicit=true\n' "$prefix" "$entry" >> "$CONFIG_DIR/app.conf.tmp.$$"
     chmod 600 "$CONFIG_DIR/app.conf.tmp.$$" && mv "$CONFIG_DIR/app.conf.tmp.$$" "$CONFIG"
 }
 

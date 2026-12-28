@@ -14,7 +14,7 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
-@RunWith(RobolectricTestRunner.class) @Config(sdk = 32)
+@RunWith(RobolectricTestRunner.class) @Config(sdk = 33)
 public class LiquidContractTest {
     @Test public void dismissedTaskStaysAbsentFromQueryAfterRepeatedClientUpdates() throws Exception {
         Context c = RuntimeEnvironment.getApplication();

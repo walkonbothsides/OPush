@@ -10,7 +10,7 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 32)
+@Config(sdk = 33)
 public class SessionReportRetentionTest {
     @Test public void trimsOnlyOldFinishedReportsAndPreservesRunningRecentAndReferencedOnes() throws Exception {
         Context context = RuntimeEnvironment.getApplication();

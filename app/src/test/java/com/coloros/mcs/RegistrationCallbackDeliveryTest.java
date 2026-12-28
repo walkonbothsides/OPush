@@ -18,7 +18,7 @@ import org.robolectric.annotation.Config;
 
 /** Tests cleanup and dispatch, not Android's real idle exemption policy. */
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 32)
+@Config(sdk = 33)
 public class RegistrationCallbackDeliveryTest {
     private static final ComponentName TARGET = new ComponentName("test.client", "test.Callback");
 

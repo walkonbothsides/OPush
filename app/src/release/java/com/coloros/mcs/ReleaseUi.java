@@ -72,7 +72,9 @@ class ReleaseUi {
     static final int MOTION_CONTENT_MS = 320;
     static final int MOTION_TEXT_OUT_MS = 150;
     static final int MOTION_TEXT_IN_MS = 240;
-    static final int MOTION_NAVIGATION_MS = MOTION_CONTENT_MS;
+    static final int MOTION_NAVIGATION_MS = 220;
+    static final int MOTION_DOCK_MS = 260;
+    static final int MOTION_TAB_OFFSET_DP = 13;
     static final int SEGMENT_DURATION_MS = MOTION_CONTENT_MS;
     static final android.view.animation.Interpolator STANDARD_EASING =
             new android.view.animation.PathInterpolator(.18f, .65f, .25f, 1f);
@@ -116,7 +118,7 @@ class ReleaseUi {
         bold = font("sans-serif", Typeface.BOLD);
         mono = font("monospace", Typeface.NORMAL);
         monoMedium = font("monospace", Typeface.BOLD);
-        try { regular = context.getResources().getFont(R.font.geist); } catch (RuntimeException ignored) { }
+        try { regular = context.getResources().getFont(R.font.oppo_sans); } catch (RuntimeException ignored) { }
         paragraphs = new TiqianText(regular);
         try {
             medium = Build.VERSION.SDK_INT >= 28 ? Typeface.create(regular, 500, false)

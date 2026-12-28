@@ -12,6 +12,7 @@ mod config;
 use config::MCS_PACKAGE_NAME;
 mod hook;
 mod protocol;
+mod selection;
 mod server;
 
 #[derive(Default)]

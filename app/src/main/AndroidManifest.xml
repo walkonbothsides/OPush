@@ -28,10 +28,6 @@
         <receiver android:name=".NotificationDismissalReceiver" android:exported="false" />
         <activity android:name=".LiquidActionActivity" android:exported="false"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
-        <meta-data android:name="xposedmodule" android:value="true" />
-        <meta-data android:name="xposeddescription" android:value="@string/xposed_description" />
-        <meta-data android:name="xposedminversion" android:value="82" />
-        <meta-data android:name="xposedscope" android:resource="@array/xposed_scope" />
         <!-- IdentifyService delegates to IdentifierProtocol, which validates Binder caller/package ownership. -->
         <service android:name="com.oplus.stdid.IdentifyService" android:exported="true" tools:ignore="ExportedService">
             <intent-filter><action android:name="action.com.oplus.stdid.ID_SERVICE" /></intent-filter>

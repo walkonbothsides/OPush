@@ -13,7 +13,7 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 32)
+@Config(sdk = 33)
 public class MaterialSwitchTest {
     private ReleaseUi ui() {
         Context context = new ContextThemeWrapper(RuntimeEnvironment.getApplication(),

@@ -2,336 +2,180 @@ package com.coloros.mcs;
 
 import static org.junit.Assert.*;
 import android.animation.ValueAnimator;
-import android.graphics.drawable.LayerDrawable;
-import android.os.Looper;
 import android.provider.Settings;
-import android.view.MotionEvent;
-import android.view.View;
-import android.widget.FrameLayout;
-import android.widget.LinearLayout;
-import android.widget.ListView;
-import android.widget.RadioGroup;
-import android.widget.ScrollView;
-import java.time.Duration;
+import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
-import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
-import org.robolectric.shadows.ShadowChoreographer;
+import org.robolectric.annotation.GraphicsMode;
 import org.robolectric.util.ReflectionHelpers;
+import org.robolectric.android.controller.ActivityController;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 32)
+@Config(sdk=35,qualifiers="zh-rCN-w400dp-h760dp-notnight")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 public class ReleaseLogSectionsTest {
-    @Test public void sharedPillProgressReversesWithoutJumpAndCoalescesRefresh() throws Exception {
-        var controller = Robolectric.buildActivity(ReleaseActivity.class);
-        var activity = controller.get();
-        activity.getPreferences(0).edit().putInt("release_console_tab", 2).commit();
-        ServiceEventLog.record(activity, "SESSION_CONNECTED");
-        var scale = ValueAnimator.class.getDeclaredMethod("setDurationScale", float.class);
-        scale.setAccessible(true);
-        var getScale = ValueAnimator.class.getDeclaredMethod("getDurationScale");
-        getScale.setAccessible(true);
-        float oldScale = (float) getScale.invoke(null);
-        float oldSetting = Settings.Global.getFloat(activity.getContentResolver(),
-                Settings.Global.ANIMATOR_DURATION_SCALE, 1f);
-        boolean oldPaused = ShadowChoreographer.isPaused();
-        var oldDelay = ShadowChoreographer.getFrameDelay();
-        controller.create().start().resume().visible();
-        try {
-            var main = Shadows.shadowOf(Looper.getMainLooper());
-            main.idleFor(Duration.ofMillis(100));
-            Settings.Global.putFloat(activity.getContentResolver(),
-                    Settings.Global.ANIMATOR_DURATION_SCALE, 1f);
-            scale.invoke(null, 1f);
-            ShadowChoreographer.setPaused(true);
-            ShadowChoreographer.setFrameDelay(Duration.ofMillis(16));
+    @Rule public ControlComposeProbe ui = new ControlComposeProbe();
+    private ActivityController<ReleaseActivity> controller(boolean motion) throws Exception {
+        var c=Robolectric.buildActivity(ReleaseActivity.class);
+        var a=c.get();a.getPreferences(0).edit().putInt("release_console_tab",2).commit();
+        ReleaseAppearance.setStyle(a,ReleaseAppearance.Style.CLASSIC);
+        Settings.Global.putFloat(a.getContentResolver(),Settings.Global.ANIMATOR_DURATION_SCALE,motion?1f:0f);
+        return c;
+    }
+    private ReleaseLogs logs(ReleaseActivity a){return ReflectionHelpers.getField(a,"logs");}
 
-            ReleaseLogs logs = ReflectionHelpers.getField(activity, "logs");
-            RadioGroup selector = ReflectionHelpers.getField(logs, "sectionSelector");
-            FrameLayout deck = ReflectionHelpers.getField(logs, "sections");
-            View timeline = deck.getChildAt(0);
-            ScrollView diagnostics = (ScrollView) deck.getChildAt(1);
-            var body = (LinearLayout) diagnostics.getChildAt(0);
-            ListView list = ReflectionHelpers.getField(logs, "list");
-            layout(activity);
-            assertTrue(selector.getChildAt(0).getWidth() > 0);
-            assertTrue(deck.getHeight() > 0);
-            assertEquals(View.VISIBLE, timeline.getVisibility());
-            assertEquals(View.INVISIBLE, diagnostics.getVisibility());
-
-            selector.getChildAt(1).performClick();
-            ValueAnimator first = animator(logs, selector);
-            assertEquals(ReleaseUi.SEGMENT_DURATION_MS, first.getDuration());
-            first.setCurrentPlayTime(100);
-            float halfway = assertSynchronized(selector, timeline, diagnostics);
-            assertTrue("Animation must be in flight: " + halfway, halfway > 0f && halfway < 1f);
-            assertEquals(View.VISIBLE, timeline.getVisibility());
-            assertEquals(View.VISIBLE, diagnostics.getVisibility());
-            assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS,
-                    timeline.getImportantForAccessibility());
-            var down = MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 4, 4, 0);
-            try { assertTrue(deck.onInterceptTouchEvent(down)); }
-            finally { down.recycle(); }
-
-            View firstCard = body.getChildAt(1);
-            assertNotNull(firstCard);
-            String originalHeadline = ReleaseDashboardState.read(activity).connectionHeadline();
-            var oldHeadline = text(firstCard, originalHeadline);
-            assertNotNull(oldHeadline);
-            ServiceEventLog.record(activity, "UI_ICON_REFRESH_REQUESTED");
-            activity.getSharedPreferences(ReleaseServiceController.STATE, 0).edit()
-                    .putBoolean("enabled", true).commit();
-            activity.getSharedPreferences(CnSessionService.STATE, 0).edit()
-                    .putString("phase", "BACKOFF").putBoolean("message_blocked", false).commit();
-            logs.refresh(ReleaseDashboardState.read(activity));
-            assertSame("No diagnostic rebuild mid-motion", firstCard, body.getChildAt(1));
-            assertTrue(originalHeadline.contentEquals(oldHeadline.getText()));
-
-            selector.getChildAt(0).performClick();
-            assertEquals(halfway, assertSynchronized(selector, timeline, diagnostics), .02f);
-            ValueAnimator returning = animator(logs, selector);
-            assertNotSame(first, returning);
-            returning.setCurrentPlayTime(80);
-            float reverse = assertSynchronized(selector, timeline, diagnostics);
-            assertTrue("Reverse should continue from the live position", reverse < halfway);
-            selector.getChildAt(1).performClick();
-            assertEquals(reverse, assertSynchronized(selector, timeline, diagnostics), .02f);
-            animator(logs, selector).end();
-            assertEquals(1f, assertSynchronized(selector, timeline, diagnostics), .01f);
-            assertEquals(View.INVISIBLE, timeline.getVisibility());
-            assertEquals(View.VISIBLE, diagnostics.getVisibility());
-            assertSame("The actual diagnostic card stays in place through refresh",
-                    firstCard, body.getChildAt(1));
-            assertSame(oldHeadline, text(firstCard, "连接中断，正在重试"));
-
-            selector.getChildAt(0).performClick();
-            animator(logs, selector).end();
-            assertEquals(0f, assertSynchronized(selector, timeline, diagnostics), .01f);
-            assertSame(list, ReflectionHelpers.getField(logs, "list"));
-            assertEquals(View.VISIBLE, timeline.getVisibility());
-            assertEquals(View.INVISIBLE, diagnostics.getVisibility());
-        } finally {
-            scale.invoke(null, oldScale);
-            Settings.Global.putFloat(activity.getContentResolver(),
-                    Settings.Global.ANIMATOR_DURATION_SCALE, oldSetting);
-            controller.pause().stop().destroy();
-            ShadowChoreographer.setPaused(oldPaused);
-            ShadowChoreographer.setFrameDelay(oldDelay);
-        }
+    @Test public void sharedPillProgressReversesWithoutJumpAndCoalescesRefresh() throws Exception{
+        var c=controller(true);var a=c.get();
+        ServiceEventLog.record(a,"SESSION_CONNECTED");
+        c.setup();
+        try{
+            ui.idle();
+            ui.assertDeck(0f);ui.exists("连接");ui.absent("长连接");
+            String originalHeadline=ReleaseDashboardState.read(a).connectionHeadline();
+            ui.stopClock();
+            ui.click("诊断信息");ui.frame(96);
+            float half=ui.pillProgress();assertTrue("Animation in flight: "+half,half>0f&&half<1f);
+            ui.assertDeck(half);
+            ui.absent("连接");ui.diagnosticExists(originalHeadline);
+            ui.absent("接收时间");ui.touch("推送接收");ui.absent("接收时间");
+            // Observe the real snapshot while an actual dashboard change arrives mid-transition.
+            ServiceEventLog.record(a,"UI_ICON_REFRESH_REQUESTED");
+            a.getSharedPreferences(ReleaseServiceController.STATE,0).edit().putBoolean("enabled",true).commit();
+            a.getSharedPreferences(CnSessionService.STATE,0).edit().putString("phase","BACKOFF")
+                    .putBoolean("message_blocked",false).commit();
+            logs(a).refresh(ReleaseDashboardState.read(a));
+            ui.frame(16);ui.diagnosticExists(originalHeadline);
+            float beforeReverse=ui.pillProgress();
+            ui.click("运行日志");
+            assertEquals(beforeReverse,ui.pillProgress(),.08f);
+            ui.frame(80);
+            float reverse=ui.pillProgress();assertTrue("Reverse should continue from live position",reverse<beforeReverse);
+            ui.assertDeck(reverse);
+            ui.click("诊断信息");assertEquals(reverse,ui.pillProgress(),.08f);
+            ui.frame(460);ui.assertDeck(1f);
+            ui.diagnosticExists("连接中断，正在重试");ui.absent("连接");ui.exists("长连接");
+            ui.click("运行日志");ui.frame(460);ui.assertDeck(0f);
+            ui.exists("连接");ui.absent("长连接");
+        }finally{ui.resumeClock();c.pause().stop().destroy();}
     }
 
-    @Test public void disabledMotionSnapsAndKeepsFilterAndScrollPanes() {
-        var controller = Robolectric.buildActivity(ReleaseActivity.class);
-        var activity = controller.get();
-        activity.getPreferences(0).edit().putInt("release_console_tab", 2).commit();
-        float oldSetting = Settings.Global.getFloat(activity.getContentResolver(),
-                Settings.Global.ANIMATOR_DURATION_SCALE, 1f);
-        Settings.Global.putFloat(activity.getContentResolver(),
-                Settings.Global.ANIMATOR_DURATION_SCALE, 0f);
-        controller.create().start().resume().visible();
-        try {
-            var main = Shadows.shadowOf(Looper.getMainLooper());
-            main.idleFor(Duration.ofMillis(100));
-            ReleaseLogs logs = ReflectionHelpers.getField(activity, "logs");
-            RadioGroup selector = ReflectionHelpers.getField(logs, "sectionSelector");
-            FrameLayout deck = ReflectionHelpers.getField(logs, "sections");
-            View timeline = deck.getChildAt(0);
-            ScrollView diagnostics = (ScrollView) deck.getChildAt(1);
-            LinearLayout filters = ReflectionHelpers.getField(logs, "filters");
-            ListView list = ReflectionHelpers.getField(logs, "list");
-            // The production logger collapses consecutive identical status transitions.
-            for (int i = 0; i < 50; i++) ServiceEventLog.record(activity,
-                    i % 2 == 0 ? "SESSION_CONNECTED" : "SESSION_BACKOFF");
-            logs.refresh(ReleaseDashboardState.read(activity));
-            filters.getChildAt(3).performClick();
-            layout(activity);
-            assertTrue(filters.getChildAt(3).isSelected());
-            list.setSelectionFromTop(2, -5);
-            layout(activity);
-            // Keep the actual laid-out position, including a partially visible first row.
-            int position = list.getFirstVisiblePosition();
-            int top = list.getChildCount() == 0 ? 0 : list.getChildAt(0).getTop();
-            assertTrue(list.getAdapter().getCount() > 5);
-            assertTrue("Expected a scrolled or partially visible first row", position > 0 || top < 0);
-
-            selector.getChildAt(1).performClick();
-            assertEquals(1f, assertSynchronized(selector, timeline, diagnostics), .01f);
-            assertEquals(View.INVISIBLE, timeline.getVisibility());
-            assertEquals(View.VISIBLE, diagnostics.getVisibility());
-            var body = (LinearLayout) diagnostics.getChildAt(0);
-            // Expand the cards so this test exercises a real diagnostic scroll.
-            for (int i = 3; i < body.getChildCount(); i += 2)
-                ((LinearLayout) body.getChildAt(i)).getChildAt(0).performClick();
-            layout(activity);
-            diagnostics.scrollTo(0, 40);
-            int diagnosticPosition = diagnostics.getScrollY();
-            assertTrue("Expected a scrollable diagnostic pane", diagnosticPosition > 0);
-
-            selector.getChildAt(0).performClick();
-            assertEquals(0f, assertSynchronized(selector, timeline, diagnostics), .01f);
-            assertSame(filters, ReflectionHelpers.getField(logs, "filters"));
-            assertTrue(filters.getChildAt(3).isSelected());
-            assertSame(list, ReflectionHelpers.getField(logs, "list"));
-            assertEquals(position, list.getFirstVisiblePosition());
-            if (list.getChildCount() > 0) assertEquals(top, list.getChildAt(0).getTop());
-
-            selector.getChildAt(1).performClick();
-            assertSame(diagnostics, deck.getChildAt(1));
-            assertEquals(diagnosticPosition, diagnostics.getScrollY());
-        } finally {
-            Settings.Global.putFloat(activity.getContentResolver(),
-                    Settings.Global.ANIMATOR_DURATION_SCALE, oldSetting);
-            controller.pause().stop().destroy();
-        }
-    }
-
-    @Test @Config(qualifiers = "w320dp-h568dp-night")
-    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
-    public void narrowDiagnosticsShowsCompleteFieldsAndKeepsStableExpandedRows() {
-        var controller = Robolectric.buildActivity(ReleaseActivity.class);
-        var activity = controller.get();
-        activity.getPreferences(0).edit().putInt("release_console_tab", 2).commit();
-        var configuration = new android.content.res.Configuration(activity.getResources().getConfiguration());
-        configuration.fontScale = 1.35f;
-        activity.getResources().updateConfiguration(configuration, activity.getResources().getDisplayMetrics());
-        float oldSetting = Settings.Global.getFloat(activity.getContentResolver(),
-                Settings.Global.ANIMATOR_DURATION_SCALE, 1f);
-        Settings.Global.putFloat(activity.getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, 0f);
-        controller.create().start().resume().visible();
-        try {
-            String exception = "synthetic.example.deep." + "VeryLongFailureClass".repeat(10);
-            String target = "synthetic.example." + "longpackage".repeat(9);
-            String summary = "已启用；合成诊断示例，多应用通知委托验证失败，保留所有实际状态和各阶段信息。";
-            activity.getSharedPreferences(ReleaseServiceController.STATE, 0).edit()
-                    .putBoolean("enabled", true).commit();
-            activity.getSharedPreferences(CnSessionService.STATE, 0).edit()
-                    .putString("phase", "BACKOFF").putBoolean("message_blocked", false).commit();
-            activity.getSharedPreferences(NotificationPublisher.DIAGNOSTIC_STATE, 0).edit()
-                    .putString("stage", "SYNTHETIC_PUBLISH")
-                    .putString("notify_result", "SYNTHETIC_FAILURE")
-                    .putString("exception_class", exception)
-                    .putBoolean("delegate_query", true).putBoolean("target_channel_exists", false)
-                    .putLong("updated_at", 123456789L).commit();
-            activity.getSharedPreferences(CnNotificationReceipt.STATE, 0).edit()
-                    .putString("notification_image_status", "合成大图状态")
-                    .putString("notification_option_icon_status", "合成小图状态").commit();
-            long retry = 123456789L;
-            var item = new RootNotificationDelegation.ClientDiagnostic(target, "通知频道",
-                    "VERIFY_FAILED", "VERIFY_DELEGATE", "SyntheticException", 7, 0L, retry);
-            ReleaseDashboardState state = ReleaseDashboardState.read(activity);
-            ReflectionHelpers.setField(state, "delegationDiagnostics", java.util.List.of(item));
-            ReflectionHelpers.setField(state, "delegationSummary", summary);
-            ReflectionHelpers.setField(state, "delegationStatus", "VERIFY_FAILED");
-            ReflectionHelpers.setField(state, "delegationEnabled", true);
-            ReleaseLogs logs = ReflectionHelpers.getField(activity, "logs");
-            logs.refresh(state);
-            RadioGroup selector = ReflectionHelpers.getField(logs, "sectionSelector");
-            FrameLayout deck = ReflectionHelpers.getField(logs, "sections");
-            ScrollView scroll = (ScrollView) deck.getChildAt(1);
-            LinearLayout body = (LinearLayout) scroll.getChildAt(0);
-            selector.getChildAt(1).performClick();
-            layout(activity);
-            var hero = (LinearLayout) body.getChildAt(1);
-            var connection = text(hero, "连接中断，正在重试");
-            assertNotNull(connection);
-            assertEquals(new ReleaseUi(activity).WARNING, connection.getCurrentTextColor());
-            assertFalse(hero.getChildAt(0).isClickable());
-            for (String label : new String[]{"连接区域", "长连接时长", "上次心跳", "最近异常"})
-                assertNotNull(text(hero, label));
-            var delegateCard = (LinearLayout) body.getChildAt(7);
-            assertNotNull(text(delegateCard, summary));
-            var publishCard = (LinearLayout) body.getChildAt(5);
-            assertNotNull(text(publishCard, "SYNTHETIC_FAILURE"));
-            assertNotNull(text(publishCard, "SYNTHETIC_PUBLISH"));
-            var longValue = text(publishCard, exception);
-            assertNotNull(longValue);
-            assertNull(longValue.getEllipsize());
-            assertTrue(longValue.getMaxLines() > 1);
-            assertEquals(LinearLayout.VERTICAL, ((LinearLayout) longValue.getParent()).getOrientation());
-            assertTrue(longValue.getLineCount() > 1);
-            assertTrue(longValue.getMeasuredWidth() <= ((View) longValue.getParent()).getMeasuredWidth());
-            // Expand the remaining categories, including the structured delegation entry.
-            for (int i : new int[]{3, 7, 9}) {
-                var card = (LinearLayout) body.getChildAt(i);
-                if ("已折叠".contentEquals(card.getChildAt(0).getStateDescription()))
-                    card.getChildAt(0).performClick();
+    @Test public void disabledMotionSnapsAndKeepsFilterAndScrollPanes() throws Exception{
+        var c=controller(false);var a=c.get();
+        c.setup();
+        try{
+            for(int i=0;i<50;i++)ServiceEventLog.record(a,i%2==0?"SESSION_CONNECTED":"SESSION_BACKOFF");
+            logs(a).refresh(ReleaseDashboardState.read(a));ui.idle();
+            ui.click("连接");ui.selected("连接");
+            ui.scrollByTag("log_timeline_list",260f);ui.idle();
+            float position=ui.scrollValue("log_timeline_list");
+            assertTrue("Expected scrolled timeline",position>0f);
+            ui.click("诊断信息");ui.idle();
+            ui.assertDeck(1f);ui.absent("连接");
+            // Expand actual diagnostic categories by scrolling their lazy list into view.
+            for(String field:new String[]{"推送接收","通知发布","通知委托","通知图片"}){
+                ui.scrollTagToLabel("log_diagnostics",field);ui.click(field);ui.idle();
             }
-            layout(activity);
-            assertNotNull(text(delegateCard, target));
-            for (String field : new String[]{"范围", "通知频道", "状态", "设置后的回读验证失败",
-                    "阶段", "VERIFY_DELEGATE", "错误", "SyntheticException", "退出码", "7",
-                    "计划重试", ReleaseUi.date(retry)}) assertNotNull(field, text(delegateCard, field));
-            var imageCard = (LinearLayout) body.getChildAt(9);
-            assertNotNull(text(imageCard, "合成大图状态"));
-            assertNotNull(text(imageCard, "合成小图状态"));
-            assertNotNull(text(imageCard, "图标模式"));
-            assertNotNull(text(imageCard, "强调色"));
-            assertNotNull(text(body.getChildAt(3), "接收时间"));
-            assertNotNull(text(body.getChildAt(3), "近 24 小时通知"));
-            scroll.scrollTo(0, 40);
-            int position = scroll.getScrollY();
-            assertTrue(position > 0);
-            activity.getSharedPreferences(CnNotificationReceipt.STATE, 0).edit()
-                    .putString("notification_image_status", "合成大图已更新").commit();
-            logs.refresh(state);
-            layout(activity);
-            assertSame(hero, body.getChildAt(1));
-            assertSame(delegateCard, body.getChildAt(7));
-            assertSame(longValue, text(publishCard, exception));
-            assertSame(imageCard, body.getChildAt(9));
-            assertNotNull(text(imageCard, "合成大图已更新"));
-            assertEquals(position, scroll.getScrollY());
-            assertEquals("已展开", delegateCard.getChildAt(0).getStateDescription());
-        } finally {
-            Settings.Global.putFloat(activity.getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, oldSetting);
-            controller.pause().stop().destroy();
-        }
+            ui.scrollByTag("log_diagnostics",-120f);ui.idle();
+            float diagnosticPosition=ui.scrollValue("log_diagnostics");
+            assertTrue("Expected a scrollable diagnostic pane",diagnosticPosition>0f);
+            ui.click("运行日志");ui.idle();ui.assertDeck(0f);
+            ui.selected("连接");assertEquals(position,ui.scrollValue("log_timeline_list"),.01f);
+            ui.click("诊断信息");ui.idle();ui.assertDeck(1f);
+            assertEquals(diagnosticPosition,ui.scrollValue("log_diagnostics"),.01f);
+        }finally{c.pause().stop().destroy();}
     }
 
-    private static android.widget.TextView text(View root, String value) {
-        if (root instanceof android.widget.TextView v && value.contentEquals(v.getText())) return v;
-        if (root instanceof android.view.ViewGroup group) {
-            for (int i = 0; i < group.getChildCount(); i++) {
-                var found = text(group.getChildAt(i), value);
-                if (found != null) return found;
+    @Test public void actualDashboardPollKeepsVisibleDiagnosticAnchor() throws Exception{
+        var c=controller(false);var a=c.get();
+        a.getSharedPreferences(CnNotificationReceipt.STATE,0).edit()
+                .putString("notification_image_status","合成大图甲").commit();
+        c.setup();
+        try{
+            ui.idle();ui.click("诊断信息");ui.idle();
+            for(String field:new String[]{"推送接收","通知发布","通知委托","通知图片"}){
+                ui.scrollTagToLabel("log_diagnostics",field);ui.click(field);ui.idle();
             }
-        }
-        return null;
+            ui.scrollByTag("log_diagnostics",-42f);ui.idle();
+            assertEquals(2,ui.groupCount("通知图片","合成大图甲"));
+            float position=ui.scrollValue("log_diagnostics"),anchor=ui.position("通知图片");
+            int height=ui.groupHeight("通知图片"),id=ui.id("通知图片");
+            assertTrue(position>0f && position<ui.scrollMaximum("log_diagnostics"));
+            a.getSharedPreferences(CnNotificationReceipt.STATE,0).edit().putString("notification_image_status","合成大图乙").commit();
+            // Let the production Activity's actual 1500 ms polling callback observe durable state.
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+                    .idleFor(java.time.Duration.ofMillis(1520));ui.idle();
+            assertEquals(2,ui.groupCount("通知图片","合成大图乙"));
+            assertEquals(height,ui.groupHeight("通知图片"));assertEquals(id,ui.id("通知图片"));
+            assertEquals(position,ui.scrollValue("log_diagnostics"),.01f);
+            assertEquals(anchor,ui.position("通知图片"),1f);
+        }finally{c.pause().stop().destroy();}
     }
+    @Test @Config(qualifiers="zh-rCN-w320dp-h568dp-night")
+    public void narrowDiagnosticsShowsCompleteFieldsAndKeepsStableExpandedRows() throws Exception{
+        var c=controller(false);var a=c.get();
+        var config=new android.content.res.Configuration(a.getResources().getConfiguration());config.fontScale=1.35f;
+        a.getResources().updateConfiguration(config,a.getResources().getDisplayMetrics());
+        try{
+            String exception="synthetic.example.deep."+"VeryLongFailureClass".repeat(10);
+            String target="synthetic.example."+"longpackage".repeat(9);
+            String summary="已启用；合成诊断示例，多应用通知委托验证失败，保留所有实际状态和各阶段信息。";
 
-    private static void layout(ReleaseActivity activity) {
-        View root = activity.getWindow().getDecorView();
-        ReleaseUi ui = new ReleaseUi(activity);
-        int width = ui.dp(320), height = ui.dp(480);
-        root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
-        root.layout(0, 0, width, height);
-    }
-
-    private static ValueAnimator animator(ReleaseLogs logs, RadioGroup selector) {
-        ReleaseUi ui = ReflectionHelpers.getField(logs, "ui");
-        java.util.Map<?, ?> motions = ReflectionHelpers.getField(ui, "segmentMotions");
-        ValueAnimator value = ReflectionHelpers.getField(motions.get(selector), "animator");
-        assertNotNull("Expected running segment animator", value);
-        return value;
-    }
-
-    private static float assertSynchronized(RadioGroup selector, View timeline, View diagnostics) {
-        var pill = (ReleaseUi.SegmentPillDrawable)
-                ((LayerDrawable) selector.getBackground()).getDrawable(1);
-        float first = selector.getChildAt(0).getLeft();
-        float last = selector.getChildAt(1).getLeft();
-        assertNotEquals(first, last, .01f);
-        float p = (pill.left() - first) / (last - first);
-        float distance = Math.round(28 * selector.getResources().getDisplayMetrics().density)
-                * (selector.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL ? -1f : 1f);
-        assertEquals(1f - p, timeline.getAlpha(), .01f);
-        assertEquals(p, diagnostics.getAlpha(), .01f);
-        assertEquals(-distance * p, timeline.getTranslationX(), .5f);
-        assertEquals(distance * (1f - p), diagnostics.getTranslationX(), .5f);
-        return p;
+            a.getSharedPreferences(NotificationPublisher.DIAGNOSTIC_STATE,0).edit()
+                    .putString("stage","SYNTHETIC_PUBLISH").putString("notify_result","SYNTHETIC_FAILURE")
+                    .putString("exception_class",exception).putBoolean("delegate_query",true)
+                    .putBoolean("target_channel_exists",false).putLong("updated_at",123456789L).commit();
+            a.getSharedPreferences(CnNotificationReceipt.STATE,0).edit()
+                    .putString("notification_image_status","合成大图状态").putString("notification_option_icon_status","合成小图状态").commit();
+            c.setup();
+            // This narrow fixture deliberately injects a synthetic delegation snapshot. Keep the
+            // scheduled real snapshot from replacing it during long Compose test scrolling; the
+            // separate motion test exercises live refresh. Explicit refresh below still uses real UI.
+            ReflectionHelpers.<android.os.Handler>getField(a,"handler").removeCallbacks(ReflectionHelpers.<Runnable>getField(a,"refresh"));
+            a.getSharedPreferences(ReleaseServiceController.STATE,0).edit().putBoolean("enabled",true).commit();
+            a.getSharedPreferences(CnSessionService.STATE,0).edit().putString("phase","BACKOFF").putBoolean("message_blocked",false).commit();
+            long retry=123456789L;
+            var item=new RootNotificationDelegation.ClientDiagnostic(target,"通知频道","VERIFY_FAILED","VERIFY_DELEGATE","SyntheticException",7,0L,retry);
+            ReleaseDashboardState state=ReleaseDashboardState.read(a);
+            ReflectionHelpers.setField(state,"delegationDiagnostics",java.util.List.of(item));
+            ReflectionHelpers.setField(state,"delegationSummary",summary);ReflectionHelpers.setField(state,"delegationStatus","VERIFY_FAILED");
+            ReflectionHelpers.setField(state,"delegationEnabled",true);
+            logs(a).refresh(state);ui.idle();
+            ui.click("诊断信息");ui.idle();
+            ui.diagnosticExists("连接中断，正在重试");assertEquals(new ReleaseUi(a).WARNING,ui.diagnosticTextColor("连接中断，正在重试"));
+            ui.diagnosticPrimaryNonClickable("长连接");
+            for(String label:new String[]{"连接区域","长连接时长","上次心跳","最近异常"}) ui.groupExists("长连接",label);
+            ui.scrollTagToLabel("log_diagnostics","推送接收");ui.click("推送接收");
+            ui.groupExists("推送接收","接收时间");ui.groupExists("推送接收","近 24 小时通知");
+            ui.scrollTagToLabel("log_diagnostics","通知发布");
+            ui.groupExists("通知发布","SYNTHETIC_FAILURE");ui.groupExists("通知发布","SYNTHETIC_PUBLISH");
+            ui.wrapsWithoutEllipsis(exception);
+            ui.scrollTagToLabel("log_diagnostics","通知委托");
+            ui.exists(summary);
+            if(!ui.diagnosticHas(target)){ui.click("通知委托");ui.idle();}
+            ui.exists(target);
+            for(String field:new String[]{"范围","通知频道","状态","设置后的回读验证失败","阶段","VERIFY_DELEGATE","错误","SyntheticException","退出码","7","计划重试",ReleaseUi.date(retry)})ui.groupExists("通知委托",field);
+            ui.scrollTagToLabel("log_diagnostics","通知图片");
+            ui.click("通知图片");ui.idle();
+            ui.exists("合成小图状态");ui.exists("图标模式");ui.exists("强调色");
+            // Deliberately move off the bottom clamp, retaining the visible image-card anchor.
+            ui.scrollByTag("log_diagnostics",-42f);ui.idle();
+            float position=ui.scrollValue("log_diagnostics");assertTrue(position>0f);
+            assertTrue("Refresh fixture must not be bottom-clamped",position<ui.scrollMaximum("log_diagnostics"));
+            int imageHeight=ui.groupHeight("通知图片");
+            int card=ui.id("通知图片"), detail=ui.id("合成小图状态");
+            float imageCardTop=ui.position("通知图片");
+            a.getSharedPreferences(CnNotificationReceipt.STATE,0).edit().putString("notification_image_status","合成大图已更新").commit();
+            logs(a).refresh(state);ui.idle();
+            assertEquals(card,ui.id("通知图片"));assertEquals(detail,ui.id("合成小图状态"));
+            assertEquals(2,ui.groupCount("通知图片","合成大图已更新"));
+            assertEquals("Equal-height refresh fixture",imageHeight,ui.groupHeight("通知图片"));assertEquals(position,ui.scrollValue("log_diagnostics"),.01f);
+            assertEquals(imageCardTop,ui.position("通知图片"),1f);
+            ui.exists("合成小图状态"); // Expanded state remains after refresh.
+            ui.scrollTagToLabel("log_diagnostics","通知委托");ui.exists(target);
+            ui.scrollTagToLabel("log_diagnostics","通知发布");ui.wrapsWithoutEllipsis(exception);
+        }finally{c.pause().stop().destroy();}
     }
 }

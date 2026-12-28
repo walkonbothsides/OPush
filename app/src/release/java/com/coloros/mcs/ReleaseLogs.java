@@ -68,6 +68,9 @@ final class ReleaseLogs {
     private TextView raw;
     private Runnable cancelSearch;
     private ReleaseDashboardState state;
+    private ConsoleLogs composeHome;
+    private ConsoleRawLog composeRaw;
+    private ConsoleLogOptions composeOptions;
     Page page = Page.HOME;
 
     ReleaseLogs(ReleaseActivity activity, ReleaseUi ui) {
@@ -157,12 +160,14 @@ final class ReleaseLogs {
                 String next = text.toString().trim();
                 if (next.equals(query)) return;
                 query = next;
+                if (composeHome != null) composeHome.search(next);
                 if (sections != null && sections.transitioning) resetTimelinePending = true;
                 else if (list != null) applyFilters(true);
             }
         });
         find.setOnClickListener(view -> {
             if (cancelSearch != null) return;
+            if (diagnostics && composeHome != null) composeHome.showSection(false);
             if (diagnostics && sectionSelector != null) {
                 sectionSelector.getChildAt(0).performClick();
             }
@@ -182,7 +187,14 @@ final class ReleaseLogs {
         cancel.setOnClickListener(view -> closeSearch());
     }
 
+    void showMenu(){menu();}
+    void searchFromHeader(String text) {
+        query=text;
+        if (composeHome!=null) composeHome.search(query);
+    }
+    void startComposeSearch(){ if (composeHome!=null && diagnostics) composeHome.showSection(false); }
     boolean closeSearch() {
+        if (activity.dismissConsoleSearch()) return true;
         if (cancelSearch == null) return false;
         var dismiss = cancelSearch;
         cancelSearch = null;
@@ -191,6 +203,11 @@ final class ReleaseLogs {
     }
 
     private void rememberTimelinePosition() {
+        if (composeHome != null) {
+            position = composeHome.getLastIndex();
+            offset = composeHome.getLastOffset();
+            return;
+        }
         if (!query.isEmpty() || resetTimelinePending) {
             position = offset = 0;
         } else if (list != null && list.getChildCount() > 0) {
@@ -200,6 +217,9 @@ final class ReleaseLogs {
     }
 
     private void releaseSections() {
+        composeHome = null;
+        composeRaw = null;
+        composeOptions = null;
         if (sectionSelector != null) ui.finishSegmentSelection(sectionSelector);
         if (sections != null) sections.frame(diagnostics ? 1f : 0f, true);
         sectionSelector = null;
@@ -224,16 +244,18 @@ final class ReleaseLogs {
 
     private void menu() {
         choose("更多", List.of("日志记录设置", "查看原始日志", "导出日志（TXT）", "导出诊断包", "清空日志"),
-                -1, choice -> {
-                    switch (choice) {
-                        case 0 -> activity.openLogPage(Page.SETTINGS);
-                        case 1 -> activity.openLogPage(Page.RAW);
-                        case 2 -> activity.requestLogExport(true);
-                        case 3 -> activity.requestLogExport(false);
-                        case 4 -> confirmClear();
-                    }
-                }, R.drawable.ic_log_settings, R.drawable.ic_log_raw, R.drawable.ic_log_download,
+                -1, this::selectMenuAction, R.drawable.ic_log_settings, R.drawable.ic_log_raw, R.drawable.ic_log_download,
                 R.drawable.ic_log_download, R.drawable.ic_log_trash);
+    }
+
+    private void selectMenuAction(int choice) {
+        switch (choice) {
+            case 0 -> activity.openLogPage(Page.SETTINGS);
+            case 1 -> activity.openLogPage(Page.RAW);
+            case 2 -> activity.requestLogExport(true);
+            case 3 -> activity.requestLogExport(false);
+            case 4 -> confirmClear();
+        }
     }
 
     private void choose(String title, List<String> options, int selected, IntConsumer action, int... icons) {
@@ -300,20 +322,14 @@ final class ReleaseLogs {
     }
 
     private void confirmClear() {
-        var surface = ReleaseDialog.create(activity, ui, "清空全部日志？", null);
-        var cancel = ui.button("取消", false);
-        var clear = ui.button("清空日志", true);
-        cancel.setOnClickListener(view -> surface.dialog.dismiss());
-        clear.setOnClickListener(view -> {
+        activity.confirmAction("清空全部日志？", null, "清空日志", () -> {
             ServiceEventLog.clear(activity);
-            surface.dialog.dismiss();
             opened = null;
             position = offset = 0;
+            if (composeHome != null) composeHome.reset();
             if (sections != null) resetTimelinePending = true;
             refresh(state);
         });
-        surface.card.addView(ReleaseDialog.actions(activity, ui, cancel, clear));
-        surface.present();
     }
 
     void render(LinearLayout content, ReleaseDashboardState dashboard) {
@@ -331,40 +347,28 @@ final class ReleaseLogs {
             return;
         }
         if (page == Page.RAW) {
-            raw = ui.text(ServiceEventLog.read(activity), 12, ui.INK, ui.mono);
-            raw.setHint("暂无运行日志");
-            raw.setTextIsSelectable(true);
-            raw.setLineSpacing(dp(5), 1f);
-            var card = ui.card();
-            card.addView(raw, ui.matchWrap());
-            content.addView(card, ui.matchWrap());
+            composeRaw=new ConsoleRawLog(activity,ServiceEventLog.read(activity));
+            content.addView(composeRaw.getView(),ui.matchWrap());
             return;
         }
-        var deck = new SectionDeck();
-        sections = deck;
-        sectionSelector = ui.segmentSelector(new String[]{"运行日志", "诊断信息"}, diagnostics ? 1 : 0,
-                index -> {
-                    if (sections != deck || diagnostics == (index == 1)) return;
-                    boolean reversing = deck.transitioning;
-                    deck.begin();
-                    closeSearch();
-                    diagnostics = index == 1;
-                    ensureSection(deck);
-                    // Populate a stable destination before motion. On reversal both
-                    // panes must keep their current content until the final endpoint.
-                    if (!reversing) {
-                        if (diagnostics) showDiagnostics(deck.diagnosticBody);
-                        else refreshTimeline();
-                    }
-                }, (progress, settled) -> {
-                    if (sections != deck) return;
-                    deck.frame(progress, settled);
-                    if (settled) refreshHome();
-                });
-        content.addView(sectionSelector, ui.matchWrap());
-        content.addView(deck, new LinearLayout.LayoutParams(-1, 0, 1));
-        ensureSection(deck);
-        deck.frame(diagnostics ? 1f : 0f, true);
+        composeHome = createHomePresenter();
+        updateEvents();
+        composeHome.update(events, diagnosticGroups());
+        content.addView(composeHome.getView(), new LinearLayout.LayoutParams(-1, 0, 1));
+    }
+    void bindColorOs(ReleaseDashboardState dashboard,ColorOsSettingsSurface surface){
+        state=dashboard;
+        switch(page){
+            case HOME->{if(composeHome==null)composeHome=createHomePresenter();refresh(dashboard);
+                surface.bindLogs(composeHome,this::selectMenuAction,this::searchFromHeader);}
+            case RAW->{if(composeRaw==null)composeRaw=new ConsoleRawLog(activity,ServiceEventLog.read(activity));else refresh(dashboard);surface.bindRaw(composeRaw);}
+            case SETTINGS->{if(composeOptions==null)composeOptions=createOptionsPresenter();else composeOptions.refresh();surface.bindLogOptions(composeOptions);}
+        }
+    }
+    private ConsoleLogs createHomePresenter(){
+        return new ConsoleLogs(activity, diagnostics, filter, query, position, offset, expanded,
+                value -> { closeSearch(); diagnostics = value; }, value -> filter = value,
+                this::copy, this::label);
     }
 
     private void ensureSection(SectionDeck deck) {
@@ -559,10 +563,13 @@ final class ReleaseLogs {
 
     void refresh(ReleaseDashboardState dashboard) {
         state = dashboard;
-        if (raw != null && !raw.hasSelection() && !raw.isPressed()) {
-            String text = ServiceEventLog.read(activity);
-            if (!text.contentEquals(raw.getText())) raw.setText(text);
+        if (composeHome != null && page == Page.HOME) {
+            updateEvents();
+            composeHome.update(events, diagnosticGroups());
+            return;
         }
+        if(composeRaw!=null && page==Page.RAW){composeRaw.update(ServiceEventLog.read(activity));return;}
+        if(composeOptions!=null && page==Page.SETTINGS){composeOptions.refresh();return;}
         if (page == Page.HOME && sections != null && !sections.transitioning) refreshHome();
     }
 
@@ -757,55 +764,32 @@ final class ReleaseLogs {
             detail.setMaxLines(12);
             detail.setEllipsize(android.text.TextUtils.TruncateAt.END);
             fields.addView(detail, ui.matchWrap());
-            var button = ui.textButton("复制日志");
-            button.setOnClickListener(view -> copy(event));
-            fields.addView(button);
         }
     }
 
     private void settings(LinearLayout content) {
-        var card = ui.card();
-        var limit = ui.keyValue("保留条数", String.valueOf(ServiceEventLog.limit(activity)));
-        limit.setMinimumHeight(dp(42));
-        limit.setOnClickListener(view -> {
-            var values = List.of("100", "500", "1000", "5000");
-            choose("保留条数", values, values.indexOf(String.valueOf(ServiceEventLog.limit(activity))), index -> {
-                ServiceEventLog.setLimit(activity, Integer.parseInt(values.get(index)));
-                content.removeAllViews();
-                settings(content);
+        composeOptions=createOptionsPresenter();
+        content.addView(composeOptions.getView(),ui.matchWrap());
+    }
+    private ConsoleLogOptions createOptionsPresenter(){
+        return new ConsoleLogOptions(activity,()->{
+            var values=List.of("100","500","1000","5000");
+            choose("保留条数",values,values.indexOf(String.valueOf(ServiceEventLog.limit(activity))), index->{
+                ServiceEventLog.setLimit(activity,Integer.parseInt(values.get(index)));
+                if(composeOptions!=null)composeOptions.refresh();
             });
         });
-        card.addView(limit, ui.matchWrap());
-        card.addView(ui.switchSettingRow("记录心跳日志", null, ServiceEventLog.heartbeatEnabled(activity),
-                true, (button, checked) -> ServiceEventLog.setHeartbeatEnabled(activity, checked)));
-        card.addView(ui.switchSettingRow("合并重复心跳", null, ServiceEventLog.mergeHeartbeats(activity),
-                true, (button, checked) -> ServiceEventLog.setMergeHeartbeats(activity, checked)));
-        content.addView(card, ui.matchWrap());
-        content.addView(ui.gap(14));
-        var sensitive = ui.card();
-        activity.populateLogOptions(sensitive);
-        content.addView(sensitive, ui.matchWrap());
     }
 
-    private void showDiagnostics(LinearLayout content) {
+    record DiagnosticGroup(String title, String summary, int tone, boolean primary, boolean problem,
+            List<DiagnosticLine> lines) { }
+    private List<DiagnosticGroup> diagnosticGroups() {
+        List<DiagnosticGroup> groups = new ArrayList<>();
         var receipt = activity.getSharedPreferences(CnNotificationReceipt.STATE, 0);
         String image = receipt.getString("notification_image_status", "未尝试");
         String small = receipt.getString("notification_option_icon_status", "未尝试");
         String mode = NotificationIconCatalog.mode(activity).label;
         boolean color = NotificationIconCatalog.colorizeEnabled(activity);
-        var values = List.of(state.connectionHeadline(), state.connectionDuration(), state.region.code,
-                state.recentNotifications, state.diagnostic, state.delegationSummary, state.delegationDiagnostics,
-                state.delegationEnabled, state.delegationStatus, image, small, mode, color);
-        updateEvents();
-        if (!diagnosticDirty && values.equals(diagnosticValues) && diagnosticHost == content
-                && content.getChildCount() > 0) return;
-        diagnosticDirty = false;
-        diagnosticValues = values;
-        if (diagnosticHost != content || content.getChildCount() == 0) {
-            diagnosticHost = content;
-            diagnosticCards.clear();
-            content.removeAllViews();
-        }
         String heartbeat = "—";
         String disconnect = "—";
         String received = "—";
@@ -824,10 +808,10 @@ final class ReleaseLogs {
                 : state.sessionOnline ? ui.POSITIVE
                 : state.sessionWanted || "BACKOFF".equals(state.sessionPhase)
                 || "WAITING_NETWORK".equals(state.sessionPhase) ? ui.WARNING : ui.MUTED;
-        diagnosticCard(content, "长连接", state.connectionHeadline(), connectionColor, true, false,
+        addGroup(groups, "长连接", state.connectionHeadline(), connectionColor, true, false,
                 List.of(field("连接区域", state.region.code), field("长连接时长", state.connectionDuration()),
                         field("上次心跳", heartbeat), field("最近异常", disconnect)));
-        diagnosticCard(content, "推送接收", "最近接收：" + received + " · 近 24 小时 " + state.recentNotifications + " 条",
+        addGroup(groups, "推送接收", "最近接收：" + received + " · 近 24 小时 " + state.recentNotifications + " 条",
                 ui.MUTED, false, false, List.of(field("接收时间", receivedAt),
                         field("近 24 小时通知", Integer.toString(state.recentNotifications))));
         var publish = state.diagnostic;
@@ -837,7 +821,7 @@ final class ReleaseLogs {
                 field("目标频道", publish.targetChannelExists() ? "存在" : "不存在"),
                 field("更新时间", ReleaseUi.date(publish.updatedAt()))));
         if (publishProblem) publication.add(field("异常类", publish.exceptionClass(), true));
-        diagnosticCard(content, "通知发布", publish.result().equals("none") ? "—" : publish.result(),
+        addGroup(groups, "通知发布", publish.result().equals("none") ? "—" : publish.result(),
                 publishProblem ? ui.NEGATIVE : ui.MUTED, false, publishProblem, publication);
 
         var clients = new ArrayList<DiagnosticLine>();
@@ -852,14 +836,24 @@ final class ReleaseLogs {
         }
         if (clients.isEmpty()) clients.add(field("通知委托", state.delegationEnabled ? "已开启" : "已关闭"));
         boolean delegationProblem = state.delegationStatus.contains("FAIL");
-        diagnosticCard(content, "通知委托", state.delegationSummary,
+        addGroup(groups, "通知委托", state.delegationSummary,
                 delegationProblem ? ui.NEGATIVE : ui.MUTED, false, delegationProblem, clients);
-        diagnosticCard(content, "通知图片", image, ui.MUTED, false, false, List.of(
+        addGroup(groups, "通知图片", image, ui.MUTED, false, false, List.of(
                 field("大图状态", image), field("小图状态", small),
                 field("图标模式", mode), field("强调色", color ? "开启" : "关闭")));
+        return List.copyOf(groups);
+    }
+    private void addGroup(List<DiagnosticGroup> values,String title,String summary,int tone,
+            boolean primary,boolean problem,List<DiagnosticLine> lines) {
+        if (seen.add(title) && problem) expanded.add(title);
+        values.add(new DiagnosticGroup(title,summary,tone,primary,problem,List.copyOf(lines)));
+    }
+    private void showDiagnostics(LinearLayout content) {
+        for (var g : diagnosticGroups()) diagnosticCard(content,g.title(),g.summary(),g.tone(),
+                g.primary(),g.problem(),g.lines());
     }
 
-    private record DiagnosticLine(String label, String value, boolean group, boolean stack) {}
+    record DiagnosticLine(String label, String value, boolean group, boolean stack) {}
 
     private DiagnosticLine field(String label, String value) {
         return field(label, value, false);

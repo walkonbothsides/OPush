@@ -11,44 +11,54 @@ import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 32)
+@Config(sdk = 35, qualifiers = "zh-rCN-w450dp-h800dp-notnight")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public class ReleaseWallpaperTest {
+    @org.junit.Rule public final RealComposeClock clock=new RealComposeClock();
+    private boolean composeHas(android.view.View root,String label){clock.awaitComposition();return ConsoleSemantics.has(root,label);}
+    private void composeClick(android.view.View root,String label){clock.awaitComposition();assertTrue(label,ConsoleSemantics.click(root,label));clock.awaitComposition();}
+
     @Test public void previewShowsTheWholeWallpaperAtItsOriginalAspectRatio() {
-        try (var controller = org.robolectric.Robolectric.buildActivity(android.app.Activity.class).setup()) {
-            var activity = controller.get();
-            var ui = new ReleaseUi(activity);
-            var host = ui.vertical();
-            var wallpaper = new ReleaseWallpaperController(activity, ui,
-                    new android.widget.FrameLayout(activity), () -> true, () -> {});
-            var photo = Bitmap.createBitmap(360, 1600, Bitmap.Config.ARGB_8888);
-            photo.eraseColor(Color.RED);
-            org.robolectric.util.ReflectionHelpers.setField(wallpaper, "wallpaper", photo);
-            wallpaper.addCard(host);
-            var card = (android.widget.LinearLayout) host.getChildAt(0);
-            var preview = (android.widget.ImageView) card.getChildAt(2);
-            assertEquals(ui.dp(160), preview.getLayoutParams().height);
-            assertNull(preview.getBackground());
-            assertNull(preview.getForeground());
-
-            Bitmap portrait = renderPreview(preview, 320, 160);
-            assertVisibleBounds(preview, 142, 0, 178, 160);
-            assertEquals(Color.RED, portrait.getPixel(160, 80));
-            assertEquals(0, Color.alpha(portrait.getPixel(4, 80)));
-            assertEquals(0, Color.alpha(portrait.getPixel(142, 0)));
-            portrait.recycle();
-
-            var landscapeSource = Bitmap.createBitmap(1600, 360, Bitmap.Config.ARGB_8888);
-            landscapeSource.eraseColor(0x8000ff00);
-            preview.setImageBitmap(landscapeSource);
-            Bitmap landscape = renderPreview(preview, 320, 160);
-            assertVisibleBounds(preview, 0, 44, 320, 116);
-            assertEquals(128, Color.alpha(landscape.getPixel(160, 80)));
-            assertEquals(255, Color.green(landscape.getPixel(160, 80)));
-            assertEquals(0, Color.alpha(landscape.getPixel(160, 4)));
-            assertEquals(0, Color.alpha(landscape.getPixel(0, 44)));
-            landscape.recycle();
+        try(var controller=org.robolectric.Robolectric.buildActivity(androidx.activity.ComponentActivity.class).setup()){
+            var activity=controller.get();
+            var card=new ConsoleWallpaper(activity,()->{},()->{});
+            activity.setContentView(card.getView());
+            var photo=Bitmap.createBitmap(360,1600,Bitmap.Config.ARGB_8888);photo.eraseColor(Color.RED);
+            card.update(photo,false,false,false);clock.awaitComposition();
+            var root=activity.getWindow().getDecorView();
+            var box=LegacySettingsProbe.bounds(root,"自定义壁纸预览");
+            assertEquals(360f/1600f,box.width()/box.height(),.02f);
+            assertEquals(160*activity.getResources().getDisplayMetrics().density,box.height(),1f);
+            assertRedComposePreview(root);
+            var landscape=Bitmap.createBitmap(1600,360,Bitmap.Config.ARGB_8888);landscape.eraseColor(0x8000ff00);
+            card.update(landscape,false,false,false);clock.awaitComposition();
+            var wide=LegacySettingsProbe.bounds(root,"自定义壁纸预览");
+            assertEquals(1600f/360f,wide.width()/wide.height(),.06f);
+            assertTrue(wide.width()>box.width());assertTrue(wide.height()<box.height());
+            var pixels=renderRoot(root);
+            int center=pixels.getPixel((int)wide.centerX(),(int)wide.centerY());
+            int outside=pixels.getPixel((int)wide.centerX(),(int)wide.top-2);
+            assertTrue(Color.green(center)>Color.red(center));
+            assertNotEquals(center,outside);
+            pixels.recycle();
         }
+    }
+
+    private static Bitmap renderRoot(android.view.View root){
+        var p=Bitmap.createBitmap(root.getWidth(),root.getHeight(),Bitmap.Config.ARGB_8888);
+        root.draw(new android.graphics.Canvas(p));return p;
+    }
+    private void assertRedComposePreview(android.view.View root) {
+        clock.awaitComposition();
+        var b=LegacySettingsProbe.bounds(root,"自定义壁纸预览");
+        assertTrue(b.width()>0 && b.height()>0);
+        var pixels=renderRoot(root);
+        int center=pixels.getPixel((int)b.centerX(),(int)b.centerY());
+        assertTrue("Rendered red wallpaper "+Integer.toHexString(center),Color.red(center)>200&&Color.green(center)<40&&Color.blue(center)<40);
+        int corner=pixels.getPixel((int)b.left,(int)b.top);
+        assertNotEquals(center,corner);
+        if(b.left>4)assertNotEquals(center,pixels.getPixel((int)b.left-4,(int)b.centerY()));
+        pixels.recycle();
     }
 
     private static Bitmap renderPreview(android.widget.ImageView preview, int width, int height) {
@@ -58,18 +68,6 @@ public class ReleaseWallpaperTest {
         var pixels = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
         preview.draw(new android.graphics.Canvas(pixels));
         return pixels;
-    }
-
-    private static void assertVisibleBounds(android.widget.ImageView preview,
-            int left, int top, int right, int bottom) {
-        var bounds = new android.graphics.RectF(preview.getDrawable().getBounds());
-        preview.getImageMatrix().mapRect(bounds);
-        assertFalse("Preview must not depend on a potentially stale hardware outline",
-                preview.getClipToOutline());
-        assertEquals(left, bounds.left, .01f);
-        assertEquals(top, bounds.top, .01f);
-        assertEquals(right, bounds.right, .01f);
-        assertEquals(bottom, bounds.bottom, .01f);
     }
 
     @Test public void pickerResultRendersPixelsAndCancelApplyReloadAndClearPreserveExpectedState() throws Exception {
@@ -85,20 +83,22 @@ public class ReleaseWallpaperTest {
             }
             photo.recycle();
             try (var out = new java.io.FileOutputStream(invalid)) { out.write(new byte[]{1, 2, 3}); }
+            var decoded=ReleaseWallpaper.decode(context,contentUri(context,image));
+            assertEquals(640,decoded.getWidth());assertEquals(960,decoded.getHeight());decoded.recycle();
             var first = org.robolectric.Robolectric.buildActivity(ReleaseActivity.class);
             var activity = first.get();
             activity.getPreferences(0).edit().putInt("release_console_tab", 3).commit();
             first.setup();
             try {
                 var root = activity.getWindow().getDecorView();
-                ReleaseSettingsLayoutTest.open(root, "外观");
+                clock.awaitComposition();ReleaseSettingsLayoutTest.open(root, "外观");clock.awaitComposition();
                 ReleaseSettingsLayoutTest.settleMotion();
-                await(() -> text(root, "当前使用默认背景") != null);
-                text(root, "选择照片").performClick();
+                await(() -> composeHas(root, "当前使用默认背景"));
+                composeClick(root,"选择照片");
                 var started = org.robolectric.Shadows.shadowOf(activity).getNextStartedActivityForResult();
                 assertNotNull(started);
                 assertEquals(ReleaseWallpaperController.REQUEST_PICK, started.requestCode);
-                assertEquals(android.content.Intent.ACTION_OPEN_DOCUMENT, started.intent.getAction());
+                assertEquals(android.provider.MediaStore.ACTION_PICK_IMAGES, started.intent.getAction());
                 activity.onActivityResult(ReleaseWallpaperController.REQUEST_PICK,
                         android.app.Activity.RESULT_CANCELED, null);
                 assertNull(ReleaseWallpaper.load(context));
@@ -110,15 +110,15 @@ public class ReleaseWallpaperTest {
                 text(decor, "取消").performClick();
                 await(() -> !dialog.isShowing());
                 assertNull(ReleaseWallpaper.load(context));
-                assertNotNull(text(root, "当前使用默认背景"));
+                assertTrue(composeHas(root,"当前使用默认背景"));
 
                 selectFile(activity, image);
                 var applyDialog = awaitDialog("壁纸预览");
                 var applyRoot = applyDialog.getWindow().getDecorView();
                 assertRedPreview(insidePreview(applyRoot));
                 text(applyRoot, "应用壁纸").performClick();
-                await(() -> text(root, "更换壁纸") != null && insidePreview(root) != null);
-                assertRedPreview(insidePreview(root));
+                await(() -> composeHas(root,"更换壁纸") && composeHas(root,"自定义壁纸预览"));
+                assertRedComposePreview(root);
                 assertNotNull(ReleaseWallpaper.load(context));
                 var wallpaper = org.robolectric.util.ReflectionHelpers
                         .<ReleaseWallpaperController>getField(activity, "wallpaper");
@@ -134,7 +134,7 @@ public class ReleaseWallpaperTest {
                 assertNotNull(text(error.getWindow().getDecorView(), "无法读取这张照片，请选择其他照片。"));
                 text(error.getWindow().getDecorView(), "返回外观").performClick();
                 await(() -> !error.isShowing());
-                assertRedPreview(insidePreview(root));
+                assertRedComposePreview(root);
                 assertNotNull(ReleaseWallpaper.load(context));
             } finally {
                 first.pause().stop().destroy();
@@ -146,13 +146,13 @@ public class ReleaseWallpaperTest {
             reopened.setup();
             try {
                 var root = second.getWindow().getDecorView();
-                ReleaseSettingsLayoutTest.open(root, "外观");
+                clock.awaitComposition();ReleaseSettingsLayoutTest.open(root, "外观");clock.awaitComposition();
                 ReleaseSettingsLayoutTest.settleMotion();
-                await(() -> text(root, "更换壁纸") != null && insidePreview(root) != null);
-                assertRedPreview(insidePreview(root));
-                text(root, "恢复默认").performClick();
-                await(() -> text(root, "当前使用默认背景") != null);
-                assertNull(insidePreview(root));
+                await(() -> composeHas(root,"更换壁纸") && composeHas(root,"自定义壁纸预览"));
+                assertRedComposePreview(root);
+                composeClick(root,"恢复默认");
+                await(() -> composeHas(root, "当前使用默认背景"));
+                assertFalse(composeHas(root,"自定义壁纸预览"));
                 assertNull(ReleaseWallpaper.load(context));
                 var wallpaper = org.robolectric.util.ReflectionHelpers
                         .<ReleaseWallpaperController>getField(second, "wallpaper");
@@ -177,14 +177,14 @@ public class ReleaseWallpaperTest {
         controller.setup();
         try {
             var root = activity.getWindow().getDecorView();
-            ReleaseSettingsLayoutTest.open(root, "外观");
+            clock.awaitComposition();ReleaseSettingsLayoutTest.open(root, "外观");clock.awaitComposition();
             ReleaseSettingsLayoutTest.settleMotion();
-            await(() -> text(root, "无法读取已保存的壁纸") != null);
-            assertNull(text(root, "当前使用默认背景"));
-            assertNull(insidePreview(root));
+            await(() -> composeHas(root,"无法读取已保存的壁纸"));
+            assertFalse(composeHas(root,"当前使用默认背景"));
+            assertFalse(composeHas(root,"自定义壁纸预览"));
             assertTrue(saved.isFile());
-            text(root, "恢复默认").performClick();
-            await(() -> text(root, "当前使用默认背景") != null);
+            composeClick(root,"恢复默认");
+            await(() -> composeHas(root, "当前使用默认背景"));
             assertFalse(saved.exists());
         } finally {
             controller.pause().stop().destroy();
@@ -192,9 +192,85 @@ public class ReleaseWallpaperTest {
         }
     }
 
-    private static void selectFile(ReleaseActivity activity, java.io.File file) {
+    // MuMu-1 is API32. At API33+ Android's native RuntimeShader cannot be sampled
+    // by the test's software Canvas; the platform fallback still draws real pixels.
+    @Config(sdk = 32, qualifiers = "zh-rCN-w450dp-h800dp-notnight")
+    @Test public void couiPickerUsesNativePreviewAndKeepsCancelApplyClear() throws Exception {
+        var context = RuntimeEnvironment.getApplication();
+        ReleaseWallpaper.clear(context);
+        ReleaseAppearance.setStyle(context, ReleaseAppearance.Style.COUI);
+        android.provider.Settings.Global.putFloat(context.getContentResolver(),
+                android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 0f);
+        context.getSharedPreferences(ReleaseServiceController.STATE,0).edit().putBoolean("enabled",false).commit();
+        java.io.File photoFile = java.io.File.createTempFile("coui-preview-", ".png", context.getCacheDir());
+        java.io.File invalid = java.io.File.createTempFile("coui-preview-invalid-", ".png", context.getCacheDir());
+        try {
+            var photo = Bitmap.createBitmap(640,960,Bitmap.Config.ARGB_8888);
+            photo.eraseColor(Color.RED);
+            try(var out=new java.io.FileOutputStream(photoFile)){assertTrue(photo.compress(Bitmap.CompressFormat.PNG,100,out));}
+            photo.recycle();
+            try(var out=new java.io.FileOutputStream(invalid)){out.write(new byte[]{1,2,3});}
+            var controller=org.robolectric.Robolectric.buildActivity(ReleaseActivity.class);
+            var activity=controller.get();
+            activity.getPreferences(0).edit().putInt("release_console_tab",3).commit();
+            controller.setup();
+            try{
+                var root=activity.getWindow().getDecorView();
+                clock.awaitComposition();
+                composeClick(root,"外观");ReleaseSettingsLayoutTest.settleMotion();
+                await(()->composeHas(root,"当前使用默认背景"));
+                selectFile(activity,photoFile);
+                await(()->composeHas(root,"壁纸预览")&&composeHas(root,"应用壁纸"));
+                var bounds=LegacySettingsProbe.bounds(root,"待应用壁纸预览");
+                assertEquals(640f/960f,bounds.width()/bounds.height(),.02f);
+                assertTrue(bounds.height()>148f);
+                var pixels=renderRoot(root);
+                var center=pixels.getPixel((int)bounds.centerX(),(int)bounds.centerY());
+                assertTrue(Color.red(center)>200&&Color.green(center)<40&&Color.blue(center)<40);
+                pixels.recycle();
+                assertNull(ReleaseWallpaper.load(context));
+                composeClick(root,"换一张");
+                var started=org.robolectric.Shadows.shadowOf(activity).getNextStartedActivityForResult();
+                assertNotNull(started);assertEquals(ReleaseWallpaperController.REQUEST_PICK,started.requestCode);
+                await(()->!composeHas(root,"壁纸预览"));
+                selectFile(activity,photoFile);
+                await(()->composeHas(root,"应用壁纸"));
+                composeClick(root,"取消");
+                await(()->!composeHas(root,"壁纸预览"));
+                assertNull(ReleaseWallpaper.load(context));
+                selectFile(activity,photoFile);
+                await(()->composeHas(root,"应用壁纸"));composeClick(root,"应用壁纸");
+                await(()->composeHas(root,"已设置自定义壁纸")&&composeHas(root,"自定义壁纸预览"));
+                assertNotNull(ReleaseWallpaper.load(context));
+                assertRedComposePreview(root);
+                selectFile(activity,invalid);
+                await(()->composeHas(root,"无法读取这张照片，请选择其他照片。"));
+                composeClick(root,"返回外观");
+                await(()->!composeHas(root,"重新选择"));
+                assertNotNull(ReleaseWallpaper.load(context));
+                composeClick(root,"恢复默认背景");
+                await(()->composeHas(root,"当前使用默认背景"));
+                assertNull(ReleaseWallpaper.load(context));
+            }finally{
+                controller.pause().stop().destroy();
+            }
+        }finally{
+            ReleaseWallpaper.clear(context);
+            ReleaseAppearance.setStyle(context,ReleaseAppearance.Style.CLASSIC);
+            photoFile.delete();invalid.delete();
+        }
+    }
+    private static android.net.Uri contentUri(android.content.Context context,java.io.File file) throws java.io.IOException {
+        // The system photo picker supplies a content URI. Register the real encoded bytes
+        // as a stream to avoid Robolectric NativeImageDecoder's unsupported Windows FD path.
+        var uri=android.net.Uri.parse("content://opush.wallpaper.test/"+file.getName());
+        var bytes=java.nio.file.Files.readAllBytes(file.toPath());
+        org.robolectric.Shadows.shadowOf(context.getContentResolver()).registerInputStreamSupplier(uri,()->new java.io.ByteArrayInputStream(bytes));
+        return uri;
+    }
+    private static void selectFile(ReleaseActivity activity, java.io.File file) throws java.io.IOException {
         activity.onActivityResult(ReleaseWallpaperController.REQUEST_PICK, android.app.Activity.RESULT_OK,
-                new android.content.Intent().setData(android.net.Uri.fromFile(file)));
+                new android.content.Intent().setData(contentUri(activity,file)));
     }
 
     private static void assertRedPreview(android.widget.ImageView preview) {
@@ -234,7 +310,7 @@ public class ReleaseWallpaperTest {
         return null;
     }
 
-    private static android.app.Dialog awaitDialog(String label) throws Exception {
+    private android.app.Dialog awaitDialog(String label) throws Exception {
         await(() -> {
             var dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog();
             return dialog != null && dialog.isShowing() && text(dialog.getWindow().getDecorView(), label) != null;
@@ -242,10 +318,11 @@ public class ReleaseWallpaperTest {
         return org.robolectric.shadows.ShadowDialog.getLatestDialog();
     }
 
-    private static void await(java.util.function.BooleanSupplier condition) throws Exception {
+    private void await(java.util.function.BooleanSupplier condition) throws Exception {
         long deadline = System.nanoTime() + java.time.Duration.ofSeconds(5).toNanos();
         while (System.nanoTime() < deadline) {
-            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(32));
+            clock.awaitComposition();
             if (condition.getAsBoolean()) return;
             Thread.sleep(20);
         }

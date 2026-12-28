@@ -50,6 +50,11 @@ final class CnNotificationReceipt {
     /** Internal decoded path; the network entry above verifies the installed client first. */
     static synchronized CnNotificationReceipt receivePlaintext(Context context, byte[] plaintext, int cursor)
             throws Exception {
+        return receivePlaintext(context, plaintext, cursor, NotificationForwarding::afterPosted);
+    }
+
+    static synchronized CnNotificationReceipt receivePlaintext(Context context, byte[] plaintext, int cursor,
+            NotificationForwarding.Sink forwarding) throws Exception {
         synchronized (NotificationLedger.LOCK) {
         int rejectedSequence = -1;
         String rejectedApp = "";
@@ -314,6 +319,10 @@ final class CnNotificationReceipt {
                     if (allowed) NotificationLedger.append(context, edit, NotificationLedger.entry(app, mini, push.messageId,
                             tag, id, publication, dismissal));
                     commit(state, edit);
+                    if (allowed && display && !repeated) {
+                        try { forwarding.posted(context, app, notification.title, notification.content); }
+                        catch (RuntimeException ignored) { /* Never block the original receipt on forwarding. */ }
+                    }
                     ServiceEventLog.recordNotification(context, app, mini, id,
                             display ? PushNotificationClassification.requestedChannel(notification) : "data",
                             display ? PushNotificationClassification.from(notification).channelName : "数据消息",

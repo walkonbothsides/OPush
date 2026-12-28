@@ -24,22 +24,23 @@ import org.robolectric.shadows.ShadowNotificationManager;
 import org.robolectric.util.ReflectionHelpers;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 32, shadows = {NotificationPublisherTest.Platform.class, NotificationPublisherTest.Enhancement.class},
-        instrumentedPackages = {"com.coloros.mcs.NotificationPublisher"})
+@Config(sdk = 33, shadows = NotificationPublisherTest.Platform.class)
 public class NotificationPublisherTest {
     private static final String TARGET = "synthetic.client", CHANNEL = "synthetic_push";
     private static boolean delegated, revoke;
-    private static int enhanced, enhancedCalls, delegatedCalls, cancelledCalls;
+    private static int delegatedCalls, cancelledCalls;
     private static Notification lastTargetNotification;
     private static final List<NotificationChannel> targetChannels = new ArrayList<>();
     private Context context;
 
     @Before public void prepare() {
         delegated = revoke = false;
-        enhanced = enhancedCalls = delegatedCalls = cancelledCalls = 0;
+        delegatedCalls = cancelledCalls = 0;
         lastTargetNotification = null;
         targetChannels.clear();
         context = RuntimeEnvironment.getApplication();
+        // Positive local publication cases run as an explicitly authorized test user.
+        Shadows.shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS);
         PackageInfo target = new PackageInfo();
         target.packageName = TARGET;
         target.applicationInfo = new ApplicationInfo();
@@ -51,7 +52,7 @@ public class NotificationPublisherTest {
         Shadows.shadowOf(context.getPackageManager()).installPackage(target);
     }
 
-    @Test public void ordinaryAppFallsBackWithoutXposedAndRecordsRealOwner() throws Exception {
+    @Test public void ordinaryAppFallsBackAndRecordsRealOwner() throws Exception {
         var result = post();
         assertEquals(context.getPackageName(), result.ownerPackage());
         assertEquals("local", result.mode());
@@ -60,13 +61,13 @@ public class NotificationPublisherTest {
         assertEquals(context.getPackageName(), active[0].getPackageName());
     }
 
-    @Test public void realDelegateWinsOverEnabledEnhancement() throws Exception {
-        delegated = true; enhanced = 1;
+    @Test public void realDelegateWinsOverLocalFallback() throws Exception {
+        delegated = true;
         targetChannels.add(channel(CHANNEL));
         var result = post();
         assertEquals("system_delegate", result.mode());
         assertEquals(TARGET, result.ownerPackage());
-        assertEquals(1, delegatedCalls); assertEquals(0, enhancedCalls);
+        assertEquals(1, delegatedCalls);
         assertEquals(CHANNEL, lastTargetNotification.getChannelId());
         ApplicationInfo builderApp = lastTargetNotification.extras.getParcelable("android.appInfo");
         assertEquals(TARGET, builderApp.packageName);
@@ -103,43 +104,35 @@ public class NotificationPublisherTest {
     }
 
     @Test public void ambiguousTargetCategoriesAreNotSelectedArbitrarily() throws Exception {
-        delegated = true; enhanced = 1;
+        delegated = true;
         targetChannels.add(channel("first")); targetChannels.add(channel("second"));
-        assertEquals("lsposed", post().mode());
-        assertEquals(0, delegatedCalls); assertEquals(1, enhancedCalls);
+        assertEquals("local", post().mode());
+        assertEquals(0, delegatedCalls);
+        assertEquals(1, context.getSystemService(NotificationManager.class).getActiveNotifications().length);
     }
-
-    @Test public void missingTargetChannelUsesEnhancementBeforeLocalFallback() throws Exception {
-        delegated = true; enhanced = 1;
+    @Test public void missingTargetChannelUsesLocalFallback() throws Exception {
+        delegated = true;
         var result = post();
-        assertEquals("lsposed", result.mode()); assertEquals(TARGET, result.ownerPackage());
-        assertEquals(0, delegatedCalls); assertEquals(1, enhancedCalls);
-        assertEquals(0, context.getSystemService(NotificationManager.class).getActiveNotifications().length);
+        assertEquals("local", result.mode());
+        assertEquals(context.getPackageName(), result.ownerPackage());
+        assertEquals(0, delegatedCalls);
+        assertEquals(1, context.getSystemService(NotificationManager.class).getActiveNotifications().length);
     }
-
-    @Test public void delegationRevocationUsesEnhancement() throws Exception {
-        delegated = true; revoke = true; enhanced = 1;
+    @Test public void delegationRevocationUsesLocalFallback() throws Exception {
+        delegated = true; revoke = true;
         targetChannels.add(channel(CHANNEL));
-        assertEquals("lsposed", post().mode());
-        assertEquals(1, delegatedCalls); assertEquals(1, enhancedCalls);
+        assertEquals("local", post().mode());
+        assertEquals(1, delegatedCalls);
+        assertEquals(1, context.getSystemService(NotificationManager.class).getActiveNotifications().length);
         var diagnostic = context.getSharedPreferences(NotificationPublisher.DIAGNOSTIC_STATE, 0);
-        assertEquals("DELEGATE_NOTIFY", diagnostic.getString("stage", ""));
-        assertTrue(diagnostic.getBoolean("notify_started", false));
-        assertEquals("lsposed", diagnostic.getString("notify_result", ""));
-        assertEquals("SecurityException", diagnostic.getString("exception_class", ""));
+        assertEquals("LOCAL_NOTIFY", diagnostic.getString("stage", ""));
+        assertEquals("local", diagnostic.getString("notify_result", ""));
     }
-
     @Test public void disabledTargetChannelCannotBeBypassedThroughLocalFallback() {
-        delegated = true; enhanced = 1;
+        delegated = true;
         targetChannels.add(new NotificationChannel(CHANNEL, "Synthetic", NotificationManager.IMPORTANCE_NONE));
         assertEquals("NOTIFICATION_CHANNEL_DISABLED", assertThrows(ProtocolException.class, this::post).getMessage());
-        assertEquals(0, enhancedCalls);
-        assertEquals(0, context.getSystemService(NotificationManager.class).getActiveNotifications().length);
-    }
 
-    @Test public void enhancementRespectsDisabledTarget() {
-        enhanced = -1;
-        assertThrows(ProtocolException.class, this::post);
         assertEquals(0, context.getSystemService(NotificationManager.class).getActiveNotifications().length);
     }
 
@@ -148,11 +141,11 @@ public class NotificationPublisherTest {
         target.requestedPermissionsFlags = new int[]{0};
         Shadows.shadowOf(context.getPackageManager()).installPackage(target);
         delegated = true;
-        enhanced = 1;
+
         targetChannels.add(channel(CHANNEL));
         assertEquals("NOTIFICATIONS_DISABLED", assertThrows(ProtocolException.class, this::post).getMessage());
         assertEquals(0, delegatedCalls);
-        assertEquals(0, enhancedCalls);
+
         assertEquals(0, context.getSystemService(NotificationManager.class).getActiveNotifications().length);
     }
 
@@ -174,19 +167,16 @@ public class NotificationPublisherTest {
         assertEquals("mixed", NotificationPublisher.merge(TARGET, context.getPackageName()));
     }
 
-    @Test public void delegateAndEnhancedCancellationUseOnlyTheRecordedOwner() {
+    @Test public void cancellationUsesOnlyTheRecordedSupportedOwner() {
         delegated = true;
         NotificationPublisher.cancel(context, TARGET, "system_delegate", "42", 2);
         assertEquals(1, cancelledCalls);
         delegated = false;
         assertThrows(SecurityException.class, () -> NotificationPublisher.cancel(context, TARGET, "system_delegate", "42", 2));
-        enhanced = 1;
-        NotificationPublisher.cancel(context, TARGET, "lsposed", "42", 2);
-        assertEquals(2, cancelledCalls);
-        enhanced = 0;
-        assertThrows(SecurityException.class, () -> NotificationPublisher.cancel(context, TARGET, "lsposed", "42", 2));
+        delegated = true;
+        assertThrows(SecurityException.class, () -> NotificationPublisher.cancel(context, TARGET, "retired_mode", "42", 2));
+        assertEquals(1, cancelledCalls);
     }
-
     private NotificationPublisher.Result exactPost(String requested) throws ProtocolException {
         return NotificationPublisher.post(context, TARGET, requested, NotificationPublisher.PUSH_CHANNEL_NAME, "42", 2,
                 (c, channel) -> new Notification.Builder(c, channel).setSmallIcon(android.R.drawable.stat_notify_chat).build(),
@@ -216,10 +206,10 @@ public class NotificationPublisherTest {
     }
 
     @Test public void explicitDisabledChannelIsNotBypassedOrReenabled() {
-        delegated = true; enhanced = 1;
+        delegated = true;
         targetChannels.add(new NotificationChannel("messages", "私信", NotificationManager.IMPORTANCE_NONE));
         assertThrows(ProtocolException.class, () -> exactPost("messages"));
-        assertEquals(0, enhancedCalls);
+
         assertEquals(NotificationManager.IMPORTANCE_NONE, targetChannels.get(0).getImportance());
     }
 
@@ -240,7 +230,23 @@ public class NotificationPublisherTest {
         assertEquals(2, nm.getNotificationChannels().size());
     }
 
-    @Test public void newLocalPushChannelIsInOPlusPushGroup() throws Exception {
+    @Test public void existingManagedGroupRenamesInPlaceWithoutRecreatingChannels() throws Exception {
+        var nm = context.getSystemService(NotificationManager.class);
+        nm.createNotificationChannelGroup(new android.app.NotificationChannelGroup("oplus_push", "OPlus Push"));
+        var old = new NotificationChannel(NotificationPublisher.defaultPushChannel(TARGET), "普通通知", NotificationManager.IMPORTANCE_NONE);
+        old.setGroup("oplus_push");
+        old.setSound(null, null);
+        nm.createNotificationChannel(old);
+        NotificationPublisher.renameOwnedPushChannels(context);
+        assertEquals("OPush", nm.getNotificationChannelGroup("oplus_push").getName());
+        assertEquals("oplus_push", nm.getNotificationChannel(old.getId()).getGroup());
+        assertEquals(NotificationManager.IMPORTANCE_NONE, nm.getNotificationChannel(old.getId()).getImportance());
+        assertNull(nm.getNotificationChannel(old.getId()).getSound());
+        assertEquals(1, nm.getNotificationChannels().size());
+        assertEquals(1, nm.getNotificationChannelGroups().size());
+    }
+
+    @Test public void newLocalPushChannelIsInOPushGroup() throws Exception {
         String id = NotificationPublisher.defaultPushChannel(TARGET);
         assertEquals("local", NotificationPublisher.post(context, TARGET, id, "普通通知", "new", 5,
                 (render, channel) -> new Notification.Builder(render, channel)
@@ -264,16 +270,15 @@ public class NotificationPublisherTest {
 
     @Test public void occupiedLocalSlotMovesToRealDelegateWithoutLeavingProviderCopy() throws Exception {
         post();
-        enhancedCalls = 0;
-        delegated = true; enhanced = 1; targetChannels.add(channel(CHANNEL));
+        delegated = true; targetChannels.add(channel(CHANNEL));
         assertEquals("system_delegate", replace(new NotificationPublisher.Result(context.getPackageName(), "local")).mode());
-        assertEquals(1, delegatedCalls); assertEquals(0, enhancedCalls);
+        assertEquals(1, delegatedCalls);
         assertEquals(0, context.getSystemService(NotificationManager.class).getActiveNotifications().length);
     }
 
     @Test public void revokedDelegateDuringLocalMoveRestoresExactlyOneProviderCopy() throws Exception {
         post();
-        delegated = revoke = true; enhanced = 1; targetChannels.add(channel(CHANNEL));
+        delegated = revoke = true; targetChannels.add(channel(CHANNEL));
         assertEquals("local", replace(new NotificationPublisher.Result(context.getPackageName(), "local")).mode());
         var active = context.getSystemService(NotificationManager.class).getActiveNotifications();
         assertEquals(1, active.length);
@@ -289,19 +294,33 @@ public class NotificationPublisherTest {
     }
 
     @Test public void occupiedDelegateSlotDoesNotFallBackAndLeaveTwoCopiesAfterRevocation() throws Exception {
-        delegated = true; revoke = true; enhanced = 1; targetChannels.add(channel(CHANNEL));
+        delegated = true; revoke = true; targetChannels.add(channel(CHANNEL));
         assertThrows(ProtocolException.class, () -> replace(new NotificationPublisher.Result(TARGET, "system_delegate")));
-        assertEquals(1, delegatedCalls); assertEquals(0, enhancedCalls);
+        assertEquals(1, delegatedCalls);
         assertEquals(0, context.getSystemService(NotificationManager.class).getActiveNotifications().length);
     }
 
-    @Test public void occupiedEnhancedSlotKeepsOwnerAndFailsClosedWhenHookIsUnavailable() throws Exception {
-        delegated = true; enhanced = 1; targetChannels.add(channel(CHANNEL));
-        var prior = new NotificationPublisher.Result(TARGET, "lsposed");
-        assertEquals("lsposed", replace(prior).mode()); assertEquals(0, delegatedCalls);
-        enhanced = 0;
-        assertThrows(ProtocolException.class, () -> replace(prior));
+    @Test public void occupiedUnsupportedSlotFailsClosedWithoutDuplicateOrReassigningOwner() throws Exception {
+        delegated = true; targetChannels.add(channel(CHANNEL));
+        var prior = new NotificationPublisher.Result(TARGET, "retired_mode");
+        assertEquals("NOTIFICATION_SLOT_PUBLISHER_UNAVAILABLE",
+                assertThrows(ProtocolException.class, () -> replace(prior)).getMessage());
+        assertEquals(0, delegatedCalls);
         assertEquals(0, context.getSystemService(NotificationManager.class).getActiveNotifications().length);
+    }
+    @Test public void historicalUnsupportedLedgerSlotIsRetainedAndCannotBeReassignedOrCancelled() throws Exception {
+        var state = context.getSharedPreferences(NotificationLedger.STATE, 0);
+        String tag = "historical";
+        var publication = new NotificationPublisher.Result(TARGET, "retired_mode");
+        var entry = NotificationLedger.entry(TARGET, "", "old-message", tag, 9, publication);
+        var edit = state.edit();
+        NotificationLedger.append(context, edit, entry);
+        assertTrue(edit.commit());
+        String before = state.getString(NotificationLedger.KEY, "");
+        assertThrows(SecurityException.class, () -> NotificationLedger.slot(context, TARGET, "", tag, 9));
+        assertThrows(SecurityException.class, () -> NotificationLedger.cancel(context, TARGET, "", null));
+        assertEquals(before, state.getString(NotificationLedger.KEY, ""));
+        assertEquals(0, cancelledCalls);
     }
 
     @Test public void occupiedDelegateSlotUpdatesThroughExistingDelegate() throws Exception {
@@ -340,15 +359,4 @@ public class NotificationPublisherTest {
         }
     }
 
-    @Implements(value = NotificationPublisher.class, isInAndroidSdk = false)
-    public static class Enhancement {
-        @Implementation protected static int cancelEnhanced(Context context, String target, String tag, int id) {
-            assertEquals(TARGET, target); if (enhanced > 0) cancelledCalls++; return enhanced;
-        }
-        @Implementation protected static int publishEnhanced(Context context, String target, String channel,
-                String name, String tag, int id, Notification notification) {
-            enhancedCalls++;
-            return enhanced;
-        }
-    }
 }

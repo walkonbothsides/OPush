@@ -18,7 +18,7 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 32)
+@Config(sdk = 33)
 public class DiagnosticPackageTest {
     @Test public void mixedDelegationResultsAreExportedAsPartial() throws Exception {
         var context = RuntimeEnvironment.getApplication();
@@ -47,7 +47,7 @@ public class DiagnosticPackageTest {
         ServiceEventLog.record(context, "SESSION_CONNECTED");
         ServiceEventLog.recordDiagnostic(context, "DELEGATE_NOT_CONFIGURED",
                 "com.example.client", "SET_DELEGATE", "SYSTEM_DENIED", "SecurityException", 1);
-        ZygiskTargetManager.remember(context, "MODULE_MISSING", "未安装 OPlus Region Zygisk 模块");
+        ZygiskTargetManager.remember(context, "MODULE_MISSING", "未安装 OPush Zygisk 模块");
         context.getSharedPreferences("poc_state", Context.MODE_PRIVATE).edit()
                 .putString("transport", "startService").putInt("command", 12289)
                 .putInt("caller_uid", -1).commit();

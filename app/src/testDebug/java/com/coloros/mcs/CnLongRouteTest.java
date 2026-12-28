@@ -7,7 +7,7 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 32)
+@Config(sdk = 33)
 public class CnLongRouteTest {
     private String route(String ip, String port) {
         return "{\"long.push.heytapmobi.com\":[{\"ip\":\"" + ip + "\",\"port\":" + port + "}]}";

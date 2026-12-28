@@ -26,7 +26,7 @@ import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 32, shadows = McsMessageDeliveryTest.IconCatalog.class,
+@Config(sdk = 33, shadows = McsMessageDeliveryTest.IconCatalog.class,
         instrumentedPackages = "com.coloros.mcs.NotificationIconCatalog")
 public class McsMessageDeliveryTest {
     private static final String APP = "synthetic.push.client", OTHER = "synthetic.other.client", MINI = "synthetic.mini.client";
@@ -34,7 +34,10 @@ public class McsMessageDeliveryTest {
     private DeliveryContext context;
 
     @Before public void prepare() throws Exception {
-        base = RuntimeEnvironment.getApplication(); context = new DeliveryContext(base);
+        base = RuntimeEnvironment.getApplication();
+        // Positive delivery fixtures model the user granting the Android 13 runtime permission.
+        Shadows.shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS);
+        context = new DeliveryContext(base);
         IconCatalog.rule = null;
         install(APP); install(OTHER);
         register(APP, ""); register(OTHER, ""); register(APP, MINI);
@@ -102,6 +105,8 @@ public class McsMessageDeliveryTest {
         var pm = Shadows.shadowOf(base.getPackageManager());
         PackageInfo info = new PackageInfo(); info.packageName = app; info.versionCode = 100;
         info.applicationInfo = new ApplicationInfo(); info.applicationInfo.packageName = app; info.applicationInfo.enabled = true;
+        info.requestedPermissions = new String[]{android.Manifest.permission.POST_NOTIFICATIONS};
+        info.requestedPermissionsFlags = new int[]{PackageInfo.REQUESTED_PERMISSION_GRANTED};
         pm.installPackage(info);
         var activity = pm.addActivityIfNotPresent(new ComponentName(app, app + ".Detail"));
         activity.exported = activity.enabled = activity.applicationInfo.enabled = true;
@@ -128,6 +133,29 @@ public class McsMessageDeliveryTest {
     private String condition(int appMin, int mcsMin) throws Exception {
         return new JSONObject().put("app_version", new JSONObject().put(APP, new JSONObject().put("app_version_code", appMin)))
                 .put("mcs_version", new JSONObject().put(base.getPackageName(), new JSONObject().put("app_version_code", mcsMin))).toString();
+    }
+
+    @Test public void forwardingSinkReceivesOnlyDurablyCommittedFreshNotification() throws Exception {
+        var forwarded = new ArrayList<String>();
+        NotificationForwarding.Sink sink = (c, app, title, body) -> {
+            assertEquals(1, c.getSharedPreferences(CnNotificationReceipt.STATE, 0).getInt("cursor", -1));
+            forwarded.add(app + ":" + body);
+        };
+        byte[] batch = push(1, "1", notification(APP, "", "synthetic forward", 44, false, false));
+        assertTrue(CnNotificationReceipt.receivePlaintext(context, batch, -1, sink).posted);
+        assertEquals(List.of(APP + ":synthetic forward"), forwarded);
+        assertFalse(CnNotificationReceipt.receivePlaintext(context, batch, -1, sink).posted);
+        assertEquals(1, forwarded.size());
+        assertFalse(CnNotificationReceipt.receivePlaintext(context,
+                push(2, "4", data(OTHER, "", 4, "", null, false)), 1, sink).posted);
+        assertFalse(CnNotificationReceipt.receivePlaintext(context,
+                push(3, "6", revoke(APP, "", 44, "", 1)), 2, sink).posted);
+        assertEquals(1, forwarded.size());
+        var result = CnNotificationReceipt.receivePlaintext(context,
+                push(4, "1", notification(APP, "", "synthetic failure", 45, false, false)), 3,
+                (c, app, title, body) -> { throw new IllegalStateException("synthetic forwarding failure"); });
+        assertTrue(result.posted);
+        assertEquals(4, result.cursor);
     }
 
     @Test public void ordinaryPushRemainsNotificationEvenWhenAppIsForeground() throws Exception {

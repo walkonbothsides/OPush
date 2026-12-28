@@ -14,7 +14,7 @@ import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 32)
+@Config(sdk = 33)
 public class ReleaseStartupTest {
     @Test public void releaseIsNonDebuggableAndDoesNotExposeResearchActivities() throws Exception {
         assertFalse(BuildConfig.DEBUG);

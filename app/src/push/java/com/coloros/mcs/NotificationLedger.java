@@ -97,7 +97,7 @@ final class NotificationLedger {
         int before = entries.length();
         entries.put(slotKey(entry.getString("app"), entry.getString("tag"), entry.getInt("id")), entry);
         // A diagnostic capacity threshold must not abort delivery after a notification has been posted.
-        // Without a confirmed removal, keep ownership/revoke mappings (including delegated and LSPosed).
+        // Without a confirmed removal, keep ownership/revoke mappings.
         if (before <= SLOT_HISTORY_WARNING && entries.length() > SLOT_HISTORY_WARNING)
             android.util.Log.w("OPushLedger", "Notification slot history exceeded expected size; preserving ownership");
         edit.putString(KEY, entries.toString());
@@ -149,7 +149,7 @@ final class NotificationLedger {
                 var entry = entries.optJSONObject(keys.next());
                 if (entry != null && entry.opt("app") instanceof String app
                         && entry.opt("mini") instanceof String mini
-                        && java.util.Set.of("local", "system_delegate", "lsposed").contains(entry.optString("mode")))
+                        && java.util.Set.of("local", "system_delegate").contains(entry.optString("mode")))
                     scopes.add(app + "\u0000" + mini);
             }
         } catch (Exception invalid) { /* A missing/corrupt ledger is not evidence of delivery. */ }
@@ -163,7 +163,7 @@ final class NotificationLedger {
         if (!app.equals(entry.getString("app")) || !mini.equals(entry.getString("mini"))
                 || !tag.equals(entry.getString("tag")) || id != entry.getInt("id")
                 || !("local".equals(mode) && c.getPackageName().equals(owner)
-                || java.util.Set.of("system_delegate", "lsposed").contains(mode) && app.equals(owner)))
+                || "system_delegate".equals(mode) && app.equals(owner)))
             throw new SecurityException("NOTIFICATION_SLOT_OWNER");
         return new NotificationPublisher.Result(owner, mode);
     }

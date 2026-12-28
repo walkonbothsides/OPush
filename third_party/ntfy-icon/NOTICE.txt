@@ -1,0 +1,5 @@
+ntfy icon
+Source: https://github.com/binwiederhier/ntfy/blob/d909d09756691e1c79a82907b90e5fb2f5b1e501/web/src/img/ntfy.png
+Copyright Philipp C. Heckel / ntfy contributors. Apache License, Version 2.0.
+The unmodified PNG is used solely to identify the third-party ntfy forwarding destination.
+ntfy branding is a trademark of ntfy LLC; OPush is not affiliated with or endorsed by ntfy.

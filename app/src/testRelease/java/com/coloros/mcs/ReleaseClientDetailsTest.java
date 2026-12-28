@@ -20,12 +20,26 @@ import org.robolectric.annotation.Config;
 import java.time.Duration;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 32)
+@Config(sdk = 35, qualifiers = "zh-rCN-w400dp-h844dp-notnight")
+@org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
 public class ReleaseClientDetailsTest {
+    @org.junit.Rule public ClientDetailsClock compose = new ClientDetailsClock();
+    private void ready() { compose.awaitComposition(); }
+    private boolean has(View v, String label) { return ConsoleSemantics.has(v,label) || ClientDetailsProbe.hasEditable(v,label); }
+    private void click(View v, String label) {
+        assertTrue("Missing Compose action: " + label, ConsoleSemantics.click(v,label));
+    }
+    private void openAdvanced(View v,ReleaseActivity activity) throws Exception {
+        ready(); click(v,"高级设置");
+        ReleaseSettingsLayoutTest.settleMotion(); ready();
+        ReleaseSettingsLayoutTest.awaitZygisk(activity); ready();
+        click(v,"Zygisk 目标应用");
+    }
+
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     @Test public void settingsParagraphWrapsWithoutTakingOverRowClicks() {
         var ui = new ReleaseUi(RuntimeEnvironment.getApplication());
-        String value = "仅对已登记客户端生效；普通安装不要求 Root 或 LSPosed。";
+        String value = "仅对已登记客户端生效；普通安装不要求 Root。";
         var row = ui.settingRow("高级运行", value, null, false);
         var body = (org.tiqian.android.view.CjkTextView) text(row, value);
         assertNotNull(body);
@@ -51,41 +65,33 @@ public class ReleaseClientDetailsTest {
                 .putBoolean("device_enrollment_accepted", true).commit();
         var controller = Robolectric.buildActivity(ReleaseActivity.class);
         controller.get().getPreferences(0).edit().putInt("release_console_tab", 0).commit();
-        controller.create();
+        controller.create().start().resume().visible();
         try {
-            var root = controller.get().getWindow().getDecorView();
-            assertNotNull(text(root, "连接区域"));
-            assertNotNull(text(root, "🇨🇳 CN"));
-            assertNull(text(root, "httpdns-push-cn.heytapmobi.com"));
-            var region = (ViewGroup) text(root, "连接区域").getParent();
-            var row = (ViewGroup) region.getParent();
-            assertEquals(3, row.getChildCount());
-            assertSame(row.getChildAt(2), text(root, "长连接时长").getParent());
-            assertNotNull(text(row.getChildAt(2), "—"));
-            row.measure(View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-            assertTrue(region.getMeasuredHeight() > region.getPaddingTop() + region.getPaddingBottom());
-            assertEquals(region.getMeasuredHeight(), row.getChildAt(2).getMeasuredHeight());
-            var notification = (ViewGroup) text(root, "近 24 小时通知").getParent();
-            ((ViewGroup) notification.getParent()).measure(
-                    View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-            assertEquals(((ViewGroup) notification.getParent()).getChildAt(0).getMeasuredWidth(),
-                    region.getMeasuredWidth());
-            assertEquals(notification.getMeasuredHeight(), region.getMeasuredHeight());
-            var caption = (TextView) text(root, "连接区域");
-            var previousCaption = (TextView) text(root, "近 24 小时通知");
-            assertEquals(previousCaption.getTextSize(), caption.getTextSize(), 0);
-            assertEquals(previousCaption.getCurrentTextColor(), caption.getCurrentTextColor());
-            assertEquals(previousCaption.getTypeface(), caption.getTypeface());
-            assertEquals(((TextView) text(root, "●")).getCurrentTextColor(),
-                    ((TextView) text(root, "◉")).getCurrentTextColor());
-            assertNull(text(root, "策略规则"));
-            assertNull(text(root, "仅异常断开时常驻通知"));
-            assertNull(text(root, "智能折叠重复包"));
-            assertNull(text(root, "关联拉起彻底切断"));
+            ready();
+            var activity=controller.get();
+            var root=activity.getWindow().getDecorView();
+            assertTrue(has(root,"连接区域"));
+            var state=ReleaseDashboardState.read(activity);
+            assertEquals("CN",state.region.code);
+            assertTrue(has(root,state.region.flag+" "+state.region.code));
+            assertFalse(has(root,"httpdns-push-cn.heytapmobi.com"));
+            var region=ClientDetailsProbe.bounds(root,"连接区域");
+            var duration=ClientDetailsProbe.bounds(root,"长连接时长");
+            var notices=ClientDetailsProbe.bounds(root,"近 24 小时通知");
+            var registrations=ClientDetailsProbe.bounds(root,"已注册/已接入");
+            assertTrue(region.top>registrations.bottom);
+            assertEquals(region.top,duration.top,1f);
+            assertEquals(region.left,registrations.left,1f);
+            assertEquals(duration.left,notices.left,1f);
+            assertTrue(region.height()>0);
+            assertTrue(ClientDetailsProbe.matchingTypography(root,"近 24 小时通知","连接区域"));
+            assertTrue(has(root,"—"));
+            assertFalse(has(root,"策略规则"));
+            assertFalse(has(root,"仅异常断开时常驻通知"));
+            assertFalse(has(root,"智能折叠重复包"));
+            assertFalse(has(root,"关联拉起彻底切断"));
         } finally {
-            controller.destroy();
+            controller.pause().stop().destroy();
         }
     }
 
@@ -97,16 +103,17 @@ public class ReleaseClientDetailsTest {
         controller.create().start().resume().visible();
         try {
             var root = activity.getWindow().getDecorView();
-            var metric = descriptionStartingWith(root, "已注册/已接入");
-            assertNotNull(metric);
-            metric.performClick();
+            ready();
+            click(root,"已注册/已接入");
             Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500));
             assertEquals(1, activity.getPreferences(0).getInt("release_console_tab", -1));
             assertEquals("REGISTERED",
                     activity.getPreferences(0).getString("release_console_filter", ""));
             assertFalse(activity.getPreferences(0).contains("release_console_provider"));
-            assertNotNull(description(root, "应用，当前页"));
-            assertNotNull(text(root, "已注册 0"));
+            ready();
+            assertTrue(has(root,"应用，当前页"));
+            assertTrue(has(root,"已注册 0"));
+            assertTrue(ClientDetailsProbe.selected(root,"已注册 0"));
         } finally {
             controller.pause().stop().destroy();
         }
@@ -121,16 +128,16 @@ public class ReleaseClientDetailsTest {
         var other = ClientRegistrationStore.state(context, app, "synthetic.mini");
         var controller = Robolectric.buildActivity(ReleaseActivity.class);
         controller.get().getPreferences(0).edit().putInt("release_console_tab", 1).commit();
-        controller.create();
+        controller.create().start().resume().visible();
         try {
             var root = controller.get().getWindow().getDecorView();
-            assertNull(description(root, app + "，查看应用详情"));
-            assertNull(text(root, app));
+            ready();
+            assertFalse(has(root, app));
             assertTrue(ReleaseDashboardState.read(context).clients.isEmpty());
             assertTrue(registration.contains("registration_id"));
             assertEquals(app, other.getString("client_package", ""));
         } finally {
-            controller.destroy();
+            controller.pause().stop().destroy();
         }
     }
 
@@ -161,67 +168,116 @@ public class ReleaseClientDetailsTest {
         var controller = Robolectric.buildActivity(ReleaseActivity.class);
         var activity = controller.get();
         activity.getPreferences(0).edit().putInt("release_console_tab", 1).commit();
-        controller.create();
-        var root = activity.getWindow().getDecorView();
-        assertNotNull(text(root, "测试应用"));
-        assertNotNull(text(root, app));
-        assertNull(text(root, "应用别名与主题"));
-        assertNull(text(root, id));
-        assertNull(text(root, "暂停推送"));
-        int activeColor = ((TextView) text(root, "活跃")).getCurrentTextColor();
-        var card = description(root, "测试应用，查看应用详情");
-        assertNotNull(card);
-        android.widget.EditText search = org.robolectric.util.ReflectionHelpers.getField(activity, "appSearch");
-        search.setText("测试应用");
-        assertEquals(View.VISIBLE, card.getVisibility());
-        card.performClick();
-        var pageTitle = (TextView) org.robolectric.util.ReflectionHelpers.getField(activity, "pageTitle");
-        assertEquals("应用详情", pageTitle.getText().toString());
-        var registration = (TextView) text(root, id);
-        assertTrue(registration.isTextSelectable());
-        assertEquals(View.VISIBLE, registration.getVisibility());
-        var heading = (TextView) text(root, "RegistrationID");
-        assertTrue(heading.isAccessibilityHeading());
-        assertFalse(heading.isClickable());
-        assertFalse(heading.isFocusable());
-        assertNull(heading.getStateDescription());
-        for (var drawable : heading.getCompoundDrawablesRelative()) assertNull(drawable);
-        assertFalse(heading.performClick());
-        assertEquals(View.VISIBLE, registration.getVisibility());
-        ReleaseSettingsLayoutTest.settleMotion();
-        org.robolectric.util.ReflectionHelpers.callInstanceMethod(activity, "finishPageMotion");
-        String refreshedId = "synthetic-" + "long-value-".repeat(18);
-        ClientRegistrationStore.state(context, app, "").edit().putString("registration_id", refreshedId).commit();
-        assertTrue(ReleaseDashboardState.read(activity).clients.stream()
-                .anyMatch(client -> app.equals(client.app()) && refreshedId.equals(client.registrationId())));
-        org.robolectric.util.ReflectionHelpers.callInstanceMethod(activity, "render");
-        ReleaseSettingsLayoutTest.settleMotion();
-        org.robolectric.util.ReflectionHelpers.callInstanceMethod(activity, "render");
-        var refreshed = (TextView) text(root, refreshedId);
-        assertNotNull(refreshed);
-        assertEquals(View.VISIBLE, refreshed.getVisibility());
-        assertTrue(refreshed.isTextSelectable());
-        assertTrue(refreshed.getMaxLines() > 1);
-        assertNull(refreshed.getEllipsize());
-        assertFalse(org.robolectric.util.ReflectionHelpers.<Boolean>getField(refreshed, "mHorizontallyScrolling"));
-        assertNull(text(root, id));
-        assertNotNull(text(root, "暂停推送"));
-        assertNotNull(text(root, "以应用身份推送通知"));
-        assertNull(text(root, "已检测到推送接收入口；实际可用性以应用注册和投递结果为准。"));
-        assertNotNull(text(root, "通知设置"));
-        assertNotNull(text(root, "失败时由推送服务发送"));
-        assertNotNull(text(root, "注销后重新注册"));
-        assertNotNull(text(root, "Zygisk 伪装"));
-        assertNotNull(description(root, "测试应用应用图标"));
-        assertEquals(activeColor, ((TextView) text(root, "活跃")).getCurrentTextColor());
-        description(root, "返回").performClick();
-        pageTitle = org.robolectric.util.ReflectionHelpers.getField(activity, "pageTitle");
-        assertEquals("应用", pageTitle.getText().toString());
-        assertNull(text(root, refreshedId));
-        assertNull(text(root, "暂停推送"));
-        assertNotNull(description(root, "测试应用，查看应用详情"));
-        search = org.robolectric.util.ReflectionHelpers.getField(activity, "appSearch");
-        assertEquals("测试应用", search.getText().toString());
+        controller.create().start().resume().visible();
+        try {
+            ready();
+            var root=activity.getWindow().getDecorView();
+            assertTrue(has(root,"测试应用"));
+            assertTrue(has(root,app));
+            assertFalse(has(root,"应用别名与主题"));
+            assertFalse(has(root,id));
+            assertFalse(has(root,"暂停推送"));
+            assertTrue(has(root,"活跃"));
+            int activeColor=ClientDetailsProbe.textColor(root,"活跃");
+            ClientDetailsProbe.setText(root,"应用名称或包名","测试应用");
+            ready();
+            click(root,"测试应用");
+            ReleaseSettingsLayoutTest.settleMotion(); ready();
+            assertTrue(has(root,"应用详情"));
+            assertTrue(has(root,id));
+            assertTrue(ClientDetailsProbe.heading(root,"RegistrationID"));
+            assertFalse(ClientDetailsProbe.clickable(root,"RegistrationID"));
+            assertTrue(has(root,id));
+            String refreshedId = "synthetic-" + "long-value-".repeat(18);
+            ClientRegistrationStore.state(context, app, "").edit().putString("registration_id", refreshedId).commit();
+            assertTrue(ReleaseDashboardState.read(activity).clients.stream()
+                    .anyMatch(client -> app.equals(client.app()) && refreshedId.equals(client.registrationId())));
+            org.robolectric.util.ReflectionHelpers.callInstanceMethod(activity,"render");
+            ReleaseSettingsLayoutTest.settleMotion(); ready();
+            org.robolectric.util.ReflectionHelpers.callInstanceMethod(activity,"render");
+            ready();
+            assertTrue(has(root,refreshedId));
+            assertTrue(ClientDetailsProbe.lineCount(root,refreshedId)>1);
+            assertFalse(ClientDetailsProbe.textClipped(root,refreshedId));
+            assertFalse(has(root,id));
+            assertTrue(has(root,"暂停推送"));
+            assertTrue(has(root,"以应用身份推送通知"));
+            assertFalse(has(root,"已检测到推送接收入口；实际可用性以应用注册和投递结果为准。"));
+            assertTrue(has(root,"通知设置"));
+            assertTrue(has(root,"失败时由推送服务发送"));
+            assertTrue(has(root,"注销后重新注册"));
+            assertTrue(has(root,"Zygisk 伪装"));
+            assertTrue(has(root,"测试应用应用图标"));
+            assertTrue(has(root,"活跃"));
+            assertEquals(activeColor,ClientDetailsProbe.textColor(root,"活跃"));
+            click(root,"返回");
+            ReleaseSettingsLayoutTest.settleMotion(); ready();
+            assertTrue(has(root,"应用"));
+            assertFalse(has(root,refreshedId));
+            assertFalse(has(root,"暂停推送"));
+            assertTrue(has(root,"测试应用"));
+            assertEquals("测试应用",ClientDetailsProbe.editableText(root,"应用名称或包名"));
+        } finally { controller.pause().stop().destroy(); }
+    }
+
+    @Test public void classicAppDetailsAndAdvancedShareOneModuleProbe() throws Exception {
+        sharedModuleNavigation(ReleaseAppearance.Style.CLASSIC);
+    }
+
+    @Test public void couiAppDetailsAndAdvancedShareOneModuleProbe() throws Exception {
+        sharedModuleNavigation(ReleaseAppearance.Style.COUI);
+    }
+
+    private void sharedModuleNavigation(ReleaseAppearance.Style style) throws Exception {
+        var context=RuntimeEnvironment.getApplication();
+        ReleaseAppearance.setStyle(context,style);
+        var packages = new String[]{"synthetic.shared.one","synthetic.shared.two"};
+        var names = new String[]{"共享测试一","共享测试二"};
+        for(int i=0;i<packages.length;i++){
+            String pkg=packages[i];
+            var info=new PackageInfo();
+            info.packageName=pkg; info.applicationInfo=new ApplicationInfo();
+            info.applicationInfo.packageName=pkg; info.applicationInfo.nonLocalizedLabel=names[i];
+            Shadows.shadowOf(context.getPackageManager()).installPackage(info);
+            ClientRegistrationStore.state(context,pkg,"").edit()
+                    .putString("result","APP_REGISTRATION_ACCEPTED")
+                    .putString("registration_id","synthetic-shared-"+i).putString("signer","synthetic").commit();
+            var match=new android.content.pm.ResolveInfo();
+            match.serviceInfo=new android.content.pm.ServiceInfo();
+            match.serviceInfo.packageName=pkg;
+            match.serviceInfo.name=pkg+".PushService";
+            Shadows.shadowOf(context.getPackageManager()).addResolveInfoForIntent(
+                    new Intent(RegistrationCallbackFrame.ACTION),match);
+        }
+        var controller=Robolectric.buildActivity(ReleaseActivity.class);
+        var activity=controller.get();
+        activity.getPreferences(0).edit().putInt("release_console_tab",1).commit();
+        var module=new ReleaseSettingsLayoutTest.FakeZygiskModule();
+        module.config+=packages[0]+"\n";
+        ReleaseSettingsLayoutTest.useFakeZygiskModule(activity,module);
+        controller.setup();
+        try {
+            var root=activity.getWindow().getDecorView();
+            ready();
+            for(String name:new String[]{names[0],names[1],names[0]}) {
+                click(root,name);ReleaseSettingsLayoutTest.settleMotion();ready();
+                ReleaseSettingsLayoutTest.awaitZygisk(activity);ready();
+                assertTrue(has(root,"Zygisk 伪装"));
+                assertTrue(has(root,"伪装为 一加 15"));
+                assertEquals("App navigation must not re-probe",1,module.reads.get());
+                activity.onBackPressed();ReleaseSettingsLayoutTest.settleMotion();ready();
+            }
+            click(root,"设置");ReleaseSettingsLayoutTest.settleMotion();ready();
+            for(int i=0;i<2;i++){
+                click(root,"高级设置");ReleaseSettingsLayoutTest.settleMotion();ready();
+                ReleaseSettingsLayoutTest.awaitZygisk(activity);ready();
+                assertTrue(ConsoleSemantics.enabled(root,"Zygisk 目标应用"));
+                assertTrue(ConsoleSemantics.enabled(root,"伪装机型"));
+                assertTrue(has(root,"1 个应用"));
+                assertEquals("Advanced navigation must not re-probe",1,module.reads.get());
+                activity.onBackPressed();ReleaseSettingsLayoutTest.settleMotion();ready();
+            }
+        } finally {controller.pause().stop().destroy();}
     }
 
     @Test public void zygiskAvailabilityMatchesAdjacentClientSwitchDescription() {
@@ -235,15 +291,15 @@ public class ReleaseClientDetailsTest {
                     true, true, (button, enabled) -> {}));
             card.addView(ui.divider());
             ReleaseZygisk zygisk = org.robolectric.util.ReflectionHelpers.getField(activity, "zygisk");
-            var statuses = org.robolectric.util.ReflectionHelpers
-                    .<java.util.Map<String, ZygiskTargetManager.Status>>getField(zygisk, "statuses");
             String pkg = "synthetic.description";
             String explanation = "合成模块不可用，保留完整状态说明。" + "详细说明不应截断。".repeat(10);
-            statuses.put(pkg, new ZygiskTargetManager.Status(false, false, false, explanation,
-                    ZygiskTargetManager.Model.ONEPLUS));
+            org.robolectric.util.ReflectionHelpers.setField(zygisk,"failure",
+                    new ZygiskTargetManager.Failure("CONFIG_READ_FAILED",explanation));
+            org.robolectric.util.ReflectionHelpers.setField(zygisk,"invalidated",false);
+            org.robolectric.util.ReflectionHelpers.setField(zygisk,"checkedAt",android.os.SystemClock.elapsedRealtime());
             zygisk.addSwitch(card, ui, activity, pkg, () -> {});
             var neighbor = text(card, description);
-            var note = text(card, "伪装为 一加 15\n" + explanation);
+            var note = text(card, explanation);
             assertNotNull(note);
             assertNotNull(neighbor);
             assertEquals(neighbor.getClass(), note.getClass());
@@ -264,35 +320,55 @@ public class ReleaseClientDetailsTest {
         }
     }
 
-    @Test @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
-    public void registrationIdUsesWrappedSelectableTextAndKeepsEmptyState() {
-        var controller = Robolectric.buildActivity(ReleaseActivity.class).create();
+    @Test public void registrationIdUsesWrappedSelectableTextAndKeepsEmptyState() throws Exception {
+        var context=RuntimeEnvironment.getApplication();
+        String app="synthetic.registration.wrap";
+        String id="synthetic-"+"long-value-".repeat(18);
+        installLauncher(context,app,"注册标识测试");
+        ClientRegistrationStore.state(context,app,"").edit().putString("client_package",app)
+                .putString("result","APP_REGISTRATION_ACCEPTED").putString("registration_id",id)
+                .putString("signer","synthetic").commit();
+        var match=new android.content.pm.ResolveInfo();
+        match.serviceInfo=new android.content.pm.ServiceInfo();
+        match.serviceInfo.packageName=app; match.serviceInfo.name=app+".PushService";
+        Shadows.shadowOf(context.getPackageManager()).addResolveInfoForIntent(
+                new Intent(RegistrationCallbackFrame.ACTION),match);
+        var controller=Robolectric.buildActivity(ReleaseActivity.class);
+        var activity=controller.get();
+        activity.getPreferences(0).edit().putInt("release_console_tab",1).commit();
+        controller.create().start().resume().visible();
         try {
-            var activity = controller.get();
-            var ui = new ReleaseUi(activity);
-            var card = ui.card();
-            String id = "synthetic-" + "long-value-".repeat(18);
-            org.robolectric.util.ReflectionHelpers.callInstanceMethod(activity, "addRegistrationId",
-                    org.robolectric.util.ReflectionHelpers.ClassParameter.from(android.widget.LinearLayout.class, card),
-                    org.robolectric.util.ReflectionHelpers.ClassParameter.from(String.class, id));
-            var value = (TextView) text(card, id);
-            int width = ui.dp(180);
-            value.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-            value.layout(0, 0, width, value.getMeasuredHeight());
-            assertTrue(value.getLineCount() > 1);
-            assertTrue(value.isTextSelectable());
-            assertEquals(View.VISIBLE, value.getVisibility());
+            ready();
+            var root=activity.getWindow().getDecorView();
+            click(root,"注册标识测试");
+            ReleaseSettingsLayoutTest.settleMotion(); ready();
+            assertTrue(has(root,id));
+            assertTrue(ClientDetailsProbe.heading(root,"RegistrationID"));
+            assertFalse(ClientDetailsProbe.clickable(root,"RegistrationID"));
+            assertTrue(ClientDetailsProbe.lineCount(root,id)>1);
+            assertFalse(ClientDetailsProbe.textClipped(root,id));
 
-            var empty = ui.card();
-            org.robolectric.util.ReflectionHelpers.callInstanceMethod(activity, "addRegistrationId",
-                    org.robolectric.util.ReflectionHelpers.ClassParameter.from(android.widget.LinearLayout.class, empty),
-                    org.robolectric.util.ReflectionHelpers.ClassParameter.from(String.class, ""));
-            assertNotNull(text(empty, "未登记"));
-            assertFalse(text(empty, "RegistrationID").isClickable());
-        } finally {
-            controller.destroy();
-        }
+            // Real accessibility selection and copy on the mounted read-only field.
+            // Verify actual clipboard bytes, not a mock of TextToolbar.
+            compose.longPress(id);
+            ready();
+            ClientDetailsProbe.select(root,id,0,id.length()); ready();
+            assertEquals(0,ClientDetailsProbe.selectionStart(root,id));
+            assertEquals(id.length(),ClientDetailsProbe.selectionEnd(root,id));
+            assertTrue("Read-only registration exposes Copy",ClientDetailsProbe.copy(root,id));
+            var clipboard=(android.content.ClipboardManager)activity.getSystemService(android.content.Context.CLIPBOARD_SERVICE);
+            assertNotNull(clipboard.getPrimaryClip());
+            assertEquals(id,clipboard.getPrimaryClip().getItemAt(0).coerceToText(activity).toString());
+            ClientDetailsProbe.tap(root,"RegistrationID");
+            ClientRegistrationStore.state(context,app,"").edit().remove("registration_id").commit();
+            org.robolectric.util.ReflectionHelpers.callInstanceMethod(activity,"render");
+            ReleaseSettingsLayoutTest.settleMotion(); ready();
+            org.robolectric.util.ReflectionHelpers.callInstanceMethod(activity,"render");
+            ready();
+            assertTrue(has(root,"未登记"));
+            assertFalse(has(root,id));
+            assertFalse(ClientDetailsProbe.clickable(root,"RegistrationID"));
+        } finally { controller.pause().stop().destroy(); }
     }
 
     @Test public void reregisterButtonDefersUnregisterAndOpensSelectedClientLauncher() throws Exception {
@@ -323,9 +399,9 @@ public class ReleaseClientDetailsTest {
         controller.create().start().resume().visible();
         try {
             var root = activity.getWindow().getDecorView();
-            description(root, "重注册测试，查看应用详情").performClick();
+            ready(); click(root,"重注册测试");
             Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ReleaseUi.MOTION_PAGE_MS + 100L));
-            text(root, "注销后重新注册").performClick();
+            ready(); click(root,"注销后重新注册");
             var dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog();
             assertNotNull(dialog);
             var decor = dialog.getWindow().getDecorView();
@@ -339,7 +415,7 @@ public class ReleaseClientDetailsTest {
             assertTrue(ClientRegistrationStore.accepted(context, other, ""));
             assertEquals(1, new org.json.JSONObject(context.getSharedPreferences(
                     NotificationLedger.STATE, 0).getString(NotificationLedger.KEY, "{}")).length());
-            assertNotNull(text(root, "等待重新注册"));
+            ready(); assertTrue(has(root,"等待重新注册"));
             var launch = Shadows.shadowOf(activity).getNextStartedActivity();
             assertNotNull(launch);
             assertEquals(app, launch.getPackage());
@@ -357,21 +433,25 @@ public class ReleaseClientDetailsTest {
         controller.create().start().resume().visible();
         try {
             var root = activity.getWindow().getDecorView();
-            assertNotNull(text(root, "运行日志"));
-            assertNull(text(root, "记录心跳日志"));
-            description(root, "更多").performClick();
+            ready();
+            assertTrue(has(root,"运行日志"));
+            assertFalse(has(root,"记录心跳日志"));
+            click(root,"更多");
             var menu = org.robolectric.shadows.ShadowDialog.getLatestDialog().getWindow().getDecorView();
             ((View) text(menu, "日志记录设置").getParent()).performClick();
-            var main = Shadows.shadowOf(Looper.getMainLooper());
+            var main=Shadows.shadowOf(Looper.getMainLooper());
             main.idleFor(Duration.ofMillis(600));
-            assertNotNull(text(root, "保留条数"));
-            assertNotNull(text(root, "合并重复心跳"));
-            description(root, "记录心跳日志，已开启，点按切换").performClick();
+            ready();
+            assertTrue(has(root,"保留条数"));
+            assertTrue(has(root,"合并重复心跳"));
+            click(root,"记录心跳日志");
+            ready();
             assertFalse(ServiceEventLog.heartbeatEnabled(activity));
-            description(root, "返回").performClick();
-            main.idleFor(Duration.ofMillis(600));
-            assertNotNull(text(root, "运行日志"));
-            assertNull(text(root, "记录心跳日志"));
+            assertEquals(Boolean.FALSE,ConsoleSemantics.checked(root,"记录心跳日志"));
+            click(root,"返回");
+            main.idleFor(Duration.ofMillis(600)); ready();
+            assertTrue(has(root,"运行日志"));
+            assertFalse(has(root,"记录心跳日志"));
             assertFalse(ServiceEventLog.heartbeatEnabled(activity));
         } finally {
             controller.pause().stop().destroy();
@@ -387,29 +467,25 @@ public class ReleaseClientDetailsTest {
             var main = Shadows.shadowOf(Looper.getMainLooper());
             main.idleFor(Duration.ofMillis(100));
             var root = activity.getWindow().getDecorView();
-            assertNotNull(text(root, "OPush 控制台"));
-            View connection = org.robolectric.util.ReflectionHelpers.getField(activity, "connectionLine");
-            String version = activity.getPackageName() + " · " + BuildConfig.VERSION_NAME;
-            assertEquals(View.VISIBLE, connection.getVisibility());
-            assertNotNull(text(connection, version));
-            View body = org.robolectric.util.ReflectionHelpers.getField(activity, "body");
-            int statusTop = body.getTop();
-            assertTrue(statusTop > 0);
-            description(root, "日志").performClick();
-            main.idleFor(Duration.ofMillis(500));
-            assertEquals(statusTop, body.getTop());
-            assertEquals(1f, text(root, "日志").getAlpha(), .01f);
-            connection = org.robolectric.util.ReflectionHelpers.getField(activity, "connectionLine");
-            assertEquals(View.VISIBLE, connection.getVisibility());
-            assertNotNull(description(root, "日志，当前页"));
-            assertNull(text(connection, version));
-            description(root, "状态").performClick();
-            main.idleFor(Duration.ofMillis(500));
-            assertEquals(1f, text(root, "OPush 控制台").getAlpha(), .01f);
-            connection = org.robolectric.util.ReflectionHelpers.getField(activity, "connectionLine");
-            assertEquals(View.VISIBLE, connection.getVisibility());
-            assertNotNull(text(connection, version));
-            assertEquals(statusTop, body.getTop());
+            ready();
+            assertTrue(has(root,"OPush"));
+            assertFalse(has(root,"OPush 控制台"));
+            String version=activity.getPackageName()+" · "+BuildConfig.VERSION_NAME;
+            assertTrue(has(root,version));
+            View body=org.robolectric.util.ReflectionHelpers.getField(activity,"body");
+            int statusTop=body.getTop();
+            assertTrue(statusTop>0);
+            click(root,"日志");
+            main.idleFor(Duration.ofMillis(500)); ready();
+            assertEquals(statusTop,body.getTop());
+            assertTrue(has(root,"日志，当前页"));
+            assertFalse(has(root,version));
+            click(root,"状态");
+            main.idleFor(Duration.ofMillis(500)); ready();
+            assertTrue(has(root,"OPush"));
+            assertFalse(has(root,"OPush 控制台"));
+            assertTrue(has(root,version));
+            assertEquals(statusTop,body.getTop());
         } finally {
             controller.pause().stop().destroy();
         }
@@ -433,26 +509,38 @@ public class ReleaseClientDetailsTest {
         var originalFrameDelay = org.robolectric.shadows.ShadowChoreographer.getFrameDelay();
         var controller = Robolectric.buildActivity(ReleaseActivity.class);
         var activity = controller.get();
+        var resolver=activity.getContentResolver();
+        String animatorSetting=android.provider.Settings.Global.getString(resolver,android.provider.Settings.Global.ANIMATOR_DURATION_SCALE);
         activity.getPreferences(0).edit().putInt("release_console_tab", 0).commit();
         controller.create().start().resume().visible();
         try {
             var main = Shadows.shadowOf(Looper.getMainLooper());
             main.idleFor(Duration.ofMillis(100));
-            scaleMethod.invoke(null, 1f);
-            org.robolectric.shadows.ShadowChoreographer.setPaused(true);
-            org.robolectric.shadows.ShadowChoreographer.setFrameDelay(Duration.ofMillis(16));
+            ready();
+            scaleMethod.invoke(null,1f);
+            android.provider.Settings.Global.putFloat(resolver,android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,1f);
+            assertTrue(ReleaseUi.motionEnabled(activity));
+            // Advance a finite real Compose frame horizon instead of running an endless
+            // idling loop while the page animator and periodic dashboard refresh coexist.
+            compose.manualFrames();
             var root = activity.getWindow().getDecorView();
-            description(root, "应用").performClick();
-            main.idleFor(Duration.ofMillis(40));
-            assertNotNull(org.robolectric.util.ReflectionHelpers.getField(activity, "outgoingPage"));
-            description(root, "日志").performClick();
-            assertNotNull(description(root, "日志，当前页"));
-            description(root, returnToAnimatingTab ? "应用" : "设置").performClick();
+            click(root,"应用");
+            assertNotNull("First page transition must remain in flight",
+                    org.robolectric.util.ReflectionHelpers.getField(activity,"outgoingPage"));
+            compose.advance(16);
+            click(root,"日志");
+            compose.advance(16);
+            assertEquals(2,activity.getPreferences(0).getInt("release_console_tab",-1));
+            assertTrue(has(root,"日志，当前页"));
+            click(root,returnToAnimatingTab ? "应用" : "设置");
             main.idleFor(Duration.ofMillis(500));
-            assertNotNull(description(root, returnToAnimatingTab ? "应用，当前页" : "设置，当前页"));
+            compose.advance(400);
+            ready();
+            assertTrue(has(root,returnToAnimatingTab ? "应用，当前页" : "设置，当前页"));
             assertEquals(returnToAnimatingTab ? 1 : 3,
                     activity.getPreferences(0).getInt("release_console_tab", -1));
         } finally {
+            android.provider.Settings.Global.putString(resolver,android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,animatorSetting);
             scaleMethod.invoke(null, originalScale);
             controller.pause().stop().destroy();
             org.robolectric.shadows.ShadowChoreographer.setPaused(originalPaused);
@@ -470,22 +558,17 @@ public class ReleaseClientDetailsTest {
             var root = activity.getWindow().getDecorView();
             var main = Shadows.shadowOf(Looper.getMainLooper());
             main.idleFor(Duration.ofMillis(500));
-            var find = description(root, "搜索");
-            find.performClick();
-            var cancel = text(root, "取消");
-            var editor = (ViewGroup) cancel.getParent();
-            var input = (android.widget.EditText) editor.getChildAt(0);
-            input.setText("nonexistent-event");
-            cancel.performClick();
-            find.performClick();
-            main.idleFor(Duration.ofMillis(500));
-            assertTrue(input.isShown());
-            assertEquals("", input.getText().toString());
-            assertEquals("搜索事件、应用或包名", input.getHint().toString());
+            ready();
+            click(root,"搜索"); ready();
+            ClientDetailsProbe.setText(root,"搜索事件、应用或包名","nonexistent-event");
+            ready();
+            click(root,"取消"); ready(); click(root,"搜索");
+            main.idleFor(Duration.ofMillis(500)); ready();
+            assertEquals("",ClientDetailsProbe.editableText(root,"搜索事件、应用或包名"));
             activity.onBackPressed();
-            main.idleFor(Duration.ofMillis(500));
-            assertTrue(find.isShown());
-            assertFalse(input.isShown());
+            main.idleFor(Duration.ofMillis(500)); ready();
+            assertTrue(has(root,"搜索"));
+            assertFalse(has(root,"搜索事件、应用或包名"));
         } finally {
             controller.pause().stop().destroy();
         }
@@ -496,26 +579,27 @@ public class ReleaseClientDetailsTest {
         var activity = controller.get();
         activity.getPreferences(0).edit().putInt("release_console_tab", 2).commit();
         ServiceEventLog.record(activity, "UI_PING_REQUESTED");
-        controller.create();
+        controller.create().start().resume().visible();
         try {
-            var root = activity.getWindow().getDecorView();
-            assertNull(text(root, "导出诊断包"));
-            description(root, "更多").performClick();
-            var window = org.robolectric.shadows.ShadowDialog.getLatestDialog().getWindow();
-            assertEquals(R.style.ReleaseLogMenuAnimation, window.getAttributes().windowAnimations);
-            var menu = window.getDecorView();
-            for (String title : java.util.List.of("日志记录设置", "查看原始日志", "导出日志（TXT）", "导出诊断包", "清空日志")) {
-                var label = (TextView) text(menu, title);
-                assertNotNull(title, label.getCompoundDrawablesRelative()[0]);
-                int color = title.equals("清空日志") ? R.color.opush_log_clear : R.color.opush_ink;
-                assertEquals(title, activity.getColor(color), label.getCurrentTextColor());
+            ready();
+            var root=activity.getWindow().getDecorView();
+            assertFalse(has(root,"导出诊断包"));
+            click(root,"更多");
+            var window=org.robolectric.shadows.ShadowDialog.getLatestDialog().getWindow();
+            assertEquals(R.style.ReleaseLogMenuAnimation,window.getAttributes().windowAnimations);
+            var menu=window.getDecorView();
+            for(String title:java.util.List.of("日志记录设置","查看原始日志","导出日志（TXT）","导出诊断包","清空日志")){
+                var label=(TextView)text(menu,title);
+                assertNotNull(title,label.getCompoundDrawablesRelative()[0]);
+                int color=title.equals("清空日志")?R.color.opush_log_clear:R.color.opush_ink;
+                assertEquals(title,activity.getColor(color),label.getCurrentTextColor());
             }
-            ((View) text(menu, "导出诊断包").getParent()).performClick();
-            var intent = Shadows.shadowOf(activity).getNextStartedActivityForResult().intent;
-            assertEquals(Intent.ACTION_CREATE_DOCUMENT, intent.getAction());
-            assertEquals("application/zip", intent.getType());
+            ((View)text(menu,"导出诊断包").getParent()).performClick();
+            var intent=Shadows.shadowOf(activity).getNextStartedActivityForResult().intent;
+            assertEquals(Intent.ACTION_CREATE_DOCUMENT,intent.getAction());
+            assertEquals("application/zip",intent.getType());
         } finally {
-            controller.destroy();
+            controller.pause().stop().destroy();
         }
     }
 
@@ -526,33 +610,35 @@ public class ReleaseClientDetailsTest {
         ServiceEventLog.record(activity, "UI_PING_REQUESTED");
         controller.create().start().resume().visible();
         try {
-            Shadows.shadowOf(Looper.getMainLooper()).idle();
-            var root = activity.getWindow().getDecorView();
+            ready();
+            var root=activity.getWindow().getDecorView();
             activity.openLogPage(ReleaseLogs.Page.RAW);
-            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(600));
-            var logs = selectable(root);
-            assertNotNull(logs);
-            var down = android.view.MotionEvent.obtain(0, 0,
-                    android.view.MotionEvent.ACTION_DOWN, 10, 10, 0);
-            logs.dispatchTouchEvent(down);
-            down.recycle();
-            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
-            assertSame(logs, selectable(root));
-            var up = android.view.MotionEvent.obtain(0, 2000,
-                    android.view.MotionEvent.ACTION_UP, 10, 10, 0);
-            logs.dispatchTouchEvent(up);
-            up.recycle();
-            Selection.setSelection((Spannable) logs.getText(), 2, 6);
-            String before = logs.getText().toString();
-            ServiceEventLog.record(activity, "UI_ICON_REFRESH_REQUESTED");
-            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(5));
-            assertSame(logs, selectable(root));
-            assertEquals(2, logs.getSelectionStart());
-            assertEquals(6, logs.getSelectionEnd());
-            assertEquals(before, logs.getText().toString());
-            Selection.removeSelection((Spannable) logs.getText());
-            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
-            assertEquals(ServiceEventLog.read(activity), selectable(root).getText().toString());
+            var main=Shadows.shadowOf(Looper.getMainLooper());
+            main.idleFor(Duration.ofMillis(600)); ready();
+            String label="原始运行日志";
+            assertTrue(has(root,label));
+            int oldId=ConsoleSemantics.id(root,label);
+            var bounds=ClientDetailsProbe.bounds(root,label);
+            var pos=new int[2]; root.getLocationInWindow(pos);
+            float x=bounds.left+10-pos[0], y=bounds.top+10-pos[1];
+            long now=android.os.SystemClock.uptimeMillis();
+            var down=android.view.MotionEvent.obtain(now,now,android.view.MotionEvent.ACTION_DOWN,x,y,0);
+            root.dispatchTouchEvent(down); down.recycle();
+            main.idleFor(Duration.ofSeconds(2));
+            assertEquals(oldId,ConsoleSemantics.id(root,label));
+            var up=android.view.MotionEvent.obtain(now,android.os.SystemClock.uptimeMillis(),android.view.MotionEvent.ACTION_UP,x,y,0);
+            root.dispatchTouchEvent(up); up.recycle(); ready();
+            ClientDetailsProbe.select(root,label,2,6); ready();
+            String before=ClientDetailsProbe.editableText(root,label);
+            ServiceEventLog.record(activity,"UI_ICON_REFRESH_REQUESTED");
+            main.idleFor(Duration.ofSeconds(5)); ready();
+            assertEquals(oldId,ConsoleSemantics.id(root,label));
+            assertEquals(2,ClientDetailsProbe.selectionStart(root,label));
+            assertEquals(6,ClientDetailsProbe.selectionEnd(root,label));
+            assertEquals(before,ClientDetailsProbe.editableText(root,label));
+            ClientDetailsProbe.select(root,label,6,6); ready();
+            main.idleFor(Duration.ofSeconds(2)); ready();
+            assertEquals(ServiceEventLog.read(activity),ClientDetailsProbe.editableText(root,label));
         } finally {
             controller.pause().stop().destroy();
         }
@@ -584,16 +670,13 @@ public class ReleaseClientDetailsTest {
         var module = new ReleaseSettingsLayoutTest.FakeZygiskModule();
         module.config += app + "\n";
         ReleaseSettingsLayoutTest.useFakeZygiskModule(activity, module);
-        controller.create();
+        controller.create().start().resume().visible();
         try {
             var root = activity.getWindow().getDecorView();
             assertNull(text(root, "仅异常断开时常驻通知"));
             assertNull(text(root, "五秒重复包折叠"));
             assertNull(text(root, "关联拉起切断"));
-            ReleaseSettingsLayoutTest.open(root, "高级设置");
-            ReleaseSettingsLayoutTest.settleMotion();
-            ReleaseSettingsLayoutTest.awaitZygisk(activity);
-            ReleaseSettingsLayoutTest.open(root, "Zygisk 目标应用");
+            openAdvanced(root,activity);
             var dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog();
             assertNotNull(dialog);
             assertTrue(dialog.isShowing());
@@ -646,13 +729,10 @@ public class ReleaseClientDetailsTest {
         var activity = controller.get();
         activity.getPreferences(0).edit().putInt("release_console_tab", 3).commit();
         ReleaseSettingsLayoutTest.useFakeZygiskModule(activity, new ReleaseSettingsLayoutTest.FakeZygiskModule());
-        controller.create();
+        controller.create().start().resume().visible();
         try {
             var root = activity.getWindow().getDecorView();
-            ReleaseSettingsLayoutTest.open(root, "高级设置");
-            ReleaseSettingsLayoutTest.settleMotion();
-            ReleaseSettingsLayoutTest.awaitZygisk(activity);
-            ReleaseSettingsLayoutTest.open(root, "Zygisk 目标应用");
+            openAdvanced(root,activity);
             var dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog();
             assertNotNull(dialog);
             assertTrue(dialog.isShowing());
@@ -674,13 +754,10 @@ public class ReleaseClientDetailsTest {
         String original = module.config + "synthetic.zygisk\n";
         module.config = original;
         ReleaseSettingsLayoutTest.useFakeZygiskModule(activity, module);
-        controller.create();
+        controller.create().start().resume().visible();
         try {
             var root = activity.getWindow().getDecorView();
-            ReleaseSettingsLayoutTest.open(root, "高级设置");
-            ReleaseSettingsLayoutTest.settleMotion();
-            ReleaseSettingsLayoutTest.awaitZygisk(activity);
-            ReleaseSettingsLayoutTest.open(root, "Zygisk 目标应用");
+            openAdvanced(root,activity);
             var dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog();
             ReleaseSettingsLayoutTest.awaitZygisk(activity);
             var decor = dialog.getWindow().getDecorView();
@@ -699,8 +776,9 @@ public class ReleaseClientDetailsTest {
             assertEquals(original, module.config);
             assertEquals(0, module.writes.get());
             assertEquals("synthetic.zygisk\n", activity.getSharedPreferences("zygisk_targets", 0).getString("value", ""));
-            assertFalse(ReleaseSettingsLayoutTest.clickableRow(root, "Zygisk 目标应用").isEnabled());
-            assertFalse(ReleaseSettingsLayoutTest.clickableRow(root, "伪装机型").isEnabled());
+            ready();
+            assertFalse(ConsoleSemantics.enabled(root,"Zygisk 目标应用"));
+            assertFalse(ConsoleSemantics.enabled(root,"伪装机型"));
             text(decor, "取消").performClick();
         } finally {
             controller.pause().stop().destroy();

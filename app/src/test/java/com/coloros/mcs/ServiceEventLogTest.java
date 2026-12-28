@@ -8,7 +8,7 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 32)
+@Config(sdk = 33)
 public class ServiceEventLogTest {
     @Test public void upgradeClearsLegacyAndPreviousLogsOnceAndKeepsSettings() {
         var context = RuntimeEnvironment.getApplication();
@@ -106,18 +106,17 @@ public class ServiceEventLogTest {
         assertTrue(log.contains("error=IOException"));
     }
 
-    @Test public void optionalEnhancementFailureSurvivesFallbackWithoutLoggingExceptionText() {
+    @Test public void delegatedFailureDiagnosticDoesNotLogExceptionText() {
         var context = RuntimeEnvironment.getApplication();
         ServiceEventLog.clear(context);
-        NotificationPublisher.recordEnhancementFailure(context, "ENHANCED_NOTIFY",
-                new SecurityException("private-token"));
+        ServiceEventLog.recordDiagnostic(context, "NOTIFICATION_PUBLISH_DIAGNOSTIC", "", "DELEGATE_NOTIFY",
+                "DELEGATE_REJECTED", ServiceEventLog.exceptionType(new SecurityException("private-token")));
         String log = ServiceEventLog.read(context);
-        assertTrue(log.contains("stage=ENHANCED_NOTIFY"));
-        assertTrue(log.contains("reason=ENHANCEMENT_FAILED"));
+        assertTrue(log.contains("stage=DELEGATE_NOTIFY"));
+        assertTrue(log.contains("reason=DELEGATE_REJECTED"));
         assertTrue(log.contains("error=SecurityException"));
         assertFalse(log.contains("private-token"));
     }
-
     @Test public void heartbeatLoggingCanBeDisabledWithoutDroppingOtherEventsOrHistory() {
         var context = RuntimeEnvironment.getApplication();
         assertTrue(ServiceEventLog.heartbeatEnabled(context));

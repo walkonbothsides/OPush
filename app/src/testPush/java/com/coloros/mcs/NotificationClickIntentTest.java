@@ -22,7 +22,7 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 
-@RunWith(RobolectricTestRunner.class) @Config(sdk = 32)
+@RunWith(RobolectricTestRunner.class) @Config(sdk = 33)
 public class NotificationClickIntentTest {
     static final String APP = "com.example.client";
     Context c;

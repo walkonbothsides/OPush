@@ -7,7 +7,7 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 32)
+@Config(sdk = 33)
 public class AppRegistrationResponseTest {
     @Test public void requiresExplicitAppSuccessAndSeparatesDeviceId() throws Exception {
         assertTrue(AppRegistrationResponse.parse(200, "{\"code\":0,\"data\":{\"registrationId\":\"synthetic-reg\"}}").accepted);

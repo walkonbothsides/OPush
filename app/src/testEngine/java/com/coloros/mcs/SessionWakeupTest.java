@@ -12,7 +12,7 @@ import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowPowerManager;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 32)
+@Config(sdk = 33)
 public class SessionWakeupTest {
     @Test public void ordinaryWakeupUsesTenSecondWindow() {
         var context = RuntimeEnvironment.getApplication();

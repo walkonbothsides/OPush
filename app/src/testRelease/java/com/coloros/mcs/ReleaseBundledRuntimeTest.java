@@ -9,7 +9,7 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 32)
+@Config(sdk = 33)
 public class ReleaseBundledRuntimeTest {
     @Test public void releaseNeedsOnlyCipherAndSessionKey() throws Exception {
         var context = RuntimeEnvironment.getApplication();

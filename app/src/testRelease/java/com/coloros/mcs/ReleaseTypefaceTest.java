@@ -8,7 +8,7 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = {32, 33})
+@Config(sdk = {33, 35})
 public class ReleaseTypefaceTest {
     @Test public void weightsUseSupportedApiAndNeverAccidentallyEnableItalics() {
         var ui = new ReleaseUi(RuntimeEnvironment.getApplication());

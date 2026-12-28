@@ -8,85 +8,20 @@ import android.content.Intent;
 import android.content.pm.ResolveInfo;
 import java.net.ProtocolException;
 import org.junit.Test;
-import org.junit.Before;
 import org.junit.runner.RunWith;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
-import org.robolectric.annotation.Implementation;
-import org.robolectric.annotation.Implements;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 32, shadows = CnNotificationReceiptTest.Enhancement.class,
-        instrumentedPackages = {"com.coloros.mcs.NotificationPublisher"})
+@Config(sdk = 33)
 public class CnNotificationReceiptTest {
-    private static int enhancedResult;
-
-    @Before public void resetEnhancement() { enhancedResult = 0; }
-
-    @Test @Config(sdk = 32)
-    public void enhancedTargetOwnershipIsCommittedAndReplayLeavesItUntouched() throws Exception {
-        Context context = readyContext();
-        enhancedResult = 1;
-        byte[] message = push(10, "1", SdkRegistrationResearch.CLIENT);
-        var receipt = CnNotificationReceipt.receivePlaintext(context, message, -1);
-        assertTrue(receipt.posted); assertFalse(receipt.postedByProvider); assertTrue(receipt.postedByNotifyMe);
-        assertEquals(SdkRegistrationResearch.CLIENT, receipt.ownerPackage);
-        assertEquals("lsposed", receipt.deliveryMode);
-        var state = context.getSharedPreferences(CnNotificationReceipt.STATE, 0);
-        var saved = state.getAll();
-        assertEquals(10, state.getInt("cursor", -1));
-        assertEquals(SdkRegistrationResearch.CLIENT, saved.get("notification_owner_package"));
-        assertEquals("lsposed", saved.get("notification_delivery_mode"));
-        assertEquals(0, context.getSystemService(NotificationManager.class).getActiveNotifications().length);
-        var replay = CnNotificationReceipt.receivePlaintext(context, message, -1);
-        assertFalse(replay.posted); assertTrue(replay.duplicate);
-        assertEquals(saved, state.getAll());
-    }
-
-    @Test @Config(sdk = 32)
-    public void disabledEnhancedTargetCommitsWithoutPostingOrReplaying() throws Exception {
-        Context context = readyContext();
-        enhancedResult = -1;
-        byte[] message = push(10, "1", SdkRegistrationResearch.CLIENT);
-        var receipt = CnNotificationReceipt.receivePlaintext(context, message, -1);
-        assertFalse(receipt.posted);
-        assertEquals("suppressed", receipt.deliveryMode);
-        assertEquals(10, context.getSharedPreferences(CnNotificationReceipt.STATE, 0).getInt("cursor", -1));
-        enhancedResult = 1;
-        assertTrue(CnNotificationReceipt.receivePlaintext(context, message, -1).duplicate);
-        assertEquals(0, context.getSystemService(NotificationManager.class).getActiveNotifications().length);
-    }
-
-    @Test public void disabledChannelOnlySuppressesOneMessage() throws Exception {
-        Context context = readyContext();
-        enhancedResult = -2;
-        byte[] message = push(70, "1", SdkRegistrationResearch.CLIENT);
-        var receipt = CnNotificationReceipt.receivePlaintext(context, message, -1);
-        assertFalse(receipt.posted);
-        assertEquals(70, receipt.cursor);
-        assertTrue(ServiceEventLog.read(context).contains("通知频道已关闭"));
-        assertEquals(0, context.getSystemService(NotificationManager.class).getActiveNotifications().length);
-        enhancedResult = 1;
-        assertTrue(CnNotificationReceipt.receivePlaintext(context, message, -1).duplicate);
-        assertTrue(CnNotificationReceipt.receivePlaintext(context,
-                push(71, "1", SdkRegistrationResearch.CLIENT), -1).posted);
-    }
-
-    @Implements(value = NotificationPublisher.class, isInAndroidSdk = false)
-    public static class Enhancement {
-        @Implementation protected static int publishEnhanced(Context context, String target, String channel,
-                String name, String tag, int id, android.app.Notification notification) {
-            return enhancedResult;
-        }
-    }
     @Test @Config(sdk = 35)
     public void deniedTargetPermissionSuppressesDisplayAndAdvancesCursor() throws Exception {
         Context context = readyContext();
         Shadows.shadowOf(RuntimeEnvironment.getApplication())
                 .grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS);
-        enhancedResult = 1;
         ProtocolException failure = assertThrows(ProtocolException.class,
                 () -> CnNotificationReceipt.post(context, "synthetic", "synthetic"));
         assertEquals("NOTIFICATIONS_DISABLED", failure.getMessage());

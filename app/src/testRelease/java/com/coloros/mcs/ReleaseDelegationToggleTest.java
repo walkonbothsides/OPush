@@ -6,9 +6,8 @@ import android.os.Looper;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.TextView;
-import android.widget.LinearLayout;
-import com.google.android.material.materialswitch.MaterialSwitch;
 import org.junit.Test;
+import org.junit.Rule;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
@@ -18,9 +17,10 @@ import org.robolectric.annotation.LooperMode;
 import org.robolectric.shadows.ShadowDialog;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 32)
+@Config(sdk = 33)
 @LooperMode(LooperMode.Mode.PAUSED)
 public class ReleaseDelegationToggleTest {
+    @Rule public MotionProbe probe = new MotionProbe();
     @Test @Config(qualifiers = "zh-rCN")
     public void delegationRequiresSwitchTouchAndConfirmationToDisable() {
         var controller = Robolectric.buildActivity(ReleaseActivity.class);
@@ -33,29 +33,36 @@ public class ReleaseDelegationToggleTest {
         controller.create().start().resume().visible();
         try {
             var root = activity.getWindow().getDecorView();
-            ReleaseSettingsLayoutTest.open(root, "高级设置");
-            var toggle = (MaterialSwitch) view(root, "通知委托（Root），已开启，点按切换");
-            var row = (LinearLayout) toggle.getParent();
-            assertNotNull(text(row, "通知委托"));
-            assertNotNull(text(row, "Root"));
-            var card = (LinearLayout) row.getParent();
-            assertTrue(card instanceof ReleaseStoneLayout);
-            assertNotNull(toggle.getStateDescription());
-            assertEquals(0, ReleaseSettingsLayoutTest.count(card, toggle.getStateDescription().toString()));
-            assertEquals("允许以目标应用的身份推送通知",
-                    activity.getString(R.string.release_notification_delegation_description));
-            assertEquals(1, ReleaseSettingsLayoutTest.count(card, "允许以目标应用的身份推送通知"));
-            assertNull(text(card, "重新配置"));
-            assertNull(text(card, "Zygisk 目标应用"));
-            assertNull(text(card, "伪装机型"));
-            assertNull(text(card, "推送区域"));
-            assertNotNull(text(root, "Zygisk 目标应用"));
-            assertNotNull(text(root, "伪装机型"));
-            assertFalse(row.isClickable());
-            assertFalse(row.performClick());
+            probe.settle();
+            assertTrue(probe.click(root, "高级设置"));
+            ReleaseSettingsLayoutTest.settleMotion();
+            probe.settle();
+            String label = "通知委托（Root）";
+            String hint = activity.getString(R.string.release_notification_delegation_description);
+            assertEquals("允许以目标应用的身份推送通知", hint);
+            assertTrue(probe.has(root, "通知委托"));
+            assertTrue(probe.has(root, "Root"));
+            assertTrue(probe.has(root,hint));
+            assertEquals(1, ConsoleSemantics.count(root,hint));
+            assertFalse(probe.has(root, "重新配置"));
+            assertTrue(probe.has(root, "Zygisk 目标应用"));
+            assertTrue(probe.has(root, "伪装机型"));
+            assertTrue(probe.checked(root,label));
+            assertFalse(probe.clickable(root,"通知委托"));
+            assertFalse(probe.click(root,"通知委托"));
+            int[] p=probe.center(root,"通知委托");
+            long t=android.os.SystemClock.uptimeMillis();
+            for(int action:new int[]{android.view.MotionEvent.ACTION_DOWN,android.view.MotionEvent.ACTION_UP}){
+                var event=android.view.MotionEvent.obtain(t,android.os.SystemClock.uptimeMillis(),action,p[0],p[1],0);
+                activity.dispatchTouchEvent(event);event.recycle();
+            }
+            probe.settle();
+            var accidental=ShadowDialog.getLatestDialog();
+            assertTrue(accidental==null || !accidental.isShowing());
+            assertTrue(probe.bounds(root, label).getLeft() > probe.bounds(root,"通知委托").getRight());
             assertTrue(RootNotificationDelegation.enabled(activity));
 
-            assertTrue(toggle.performClick());
+            assertTrue(probe.click(root,label));
             Dialog dialog = ShadowDialog.getLatestDialog();
             assertTrue(dialog.isShowing());
             assertEquals(R.style.ReleaseDialogAnimation,
@@ -65,29 +72,27 @@ public class ReleaseDelegationToggleTest {
             assertTrue(RootNotificationDelegation.enabled(activity));
             text(decor, "取消").performClick();
             Shadows.shadowOf(Looper.getMainLooper()).idle();
+            probe.settle();
             assertFalse(dialog.isShowing());
             assertTrue(RootNotificationDelegation.enabled(activity));
-            assertEquals("通知委托（Root），已开启，点按切换",
-                    documentSwitch(root).getContentDescription().toString());
+            assertTrue(probe.checked(root,label));
 
-            assertTrue(documentSwitch(root).performClick());
+            assertTrue(probe.click(root,label));
             dialog = ShadowDialog.getLatestDialog();
             text(dialog.getWindow().getDecorView(), "关闭").performClick();
             Shadows.shadowOf(Looper.getMainLooper()).idle();
+            probe.settle();
             assertFalse(RootNotificationDelegation.enabled(activity));
-            assertEquals("通知委托（Root），已关闭，点按切换",
-                    documentSwitch(root).getContentDescription().toString());
+            assertFalse(probe.checked(root,label));
             assertTrue(ServiceEventLog.read(activity).contains("UI_DELEGATION_DISABLED"));
 
-            var disabled = documentSwitch(root);
-            var disabledCard = (LinearLayout) ((LinearLayout) disabled.getParent()).getParent();
-            assertEquals(1, ReleaseSettingsLayoutTest.count(disabledCard, "允许以目标应用的身份推送通知"));
-            assertNull(text(disabledCard, "重新配置"));
-            assertTrue(disabled.performClick());
+            assertEquals(1, ConsoleSemantics.count(root,hint));
+            assertFalse(probe.has(root,"重新配置"));
+            assertTrue(probe.click(root,label));
             Shadows.shadowOf(Looper.getMainLooper()).idle();
+            probe.settle();
             assertTrue(RootNotificationDelegation.enabled(activity));
-            assertEquals("通知委托（Root），已开启，点按切换",
-                    documentSwitch(root).getContentDescription().toString());
+            assertTrue(probe.checked(root,label));
             assertTrue(ServiceEventLog.read(activity).contains("UI_DELEGATION_ENABLED"));
         } finally {
             controller.pause().stop().destroy();
@@ -103,19 +108,4 @@ public class ReleaseDelegationToggleTest {
         return null;
     }
 
-    private MaterialSwitch documentSwitch(View view) {
-        return (MaterialSwitch) this.view(view, "通知委托（Root），已关闭，点按切换",
-                "通知委托（Root），已开启，点按切换");
-    }
-
-    private View view(View view, String... labels) {
-        CharSequence description = view.getContentDescription();
-        if (description != null) for (String label : labels)
-            if (label.contentEquals(description)) return view;
-        if (view instanceof ViewGroup group) for (int i = 0; i < group.getChildCount(); i++) {
-            var found = this.view(group.getChildAt(i), labels);
-            if (found != null) return found;
-        }
-        return null;
-    }
 }

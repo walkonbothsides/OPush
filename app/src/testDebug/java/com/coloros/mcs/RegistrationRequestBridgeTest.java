@@ -14,7 +14,7 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 32)
+@Config(sdk = 33)
 public class RegistrationRequestBridgeTest {
     @Test public void signaturePermissionAndRuntimeCallerCheckProtectPendingPayload() throws Exception {
         var service = Robolectric.buildService(RegistrationRequestBridge.class).create().get();

@@ -15,7 +15,7 @@ import org.robolectric.annotation.Config;
 import org.robolectric.util.ReflectionHelpers;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 32)
+@Config(sdk = 33)
 public class CnSessionServiceTest {
     @Test public void serviceDiagnosticsOnlyExposeConnectionHealth() {
         var controller = Robolectric.buildService(CnSessionService.class).create();

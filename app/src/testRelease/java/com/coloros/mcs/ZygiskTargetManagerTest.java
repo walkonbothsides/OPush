@@ -81,6 +81,16 @@ public class ZygiskTargetManagerTest {
         assertTrue(edited.contains("com.example.three\n"));
     }
 
+    @Test public void explicitRuleMarkerIsIdempotentAndPreservesSettings() {
+        String marked = ZygiskTargetManager.withExplicitRules(CONFIG);
+        assertTrue(marked.startsWith(CONFIG));
+        assertTrue(marked.endsWith("rules_explicit=true\n"));
+        assertEquals(marked, ZygiskTargetManager.withExplicitRules(marked));
+        assertEquals(marked, ZygiskTargetManager.withExplicitRules(
+                "RULES_EXPLICIT = false\n" + CONFIG));
+        assertTrue(ZygiskTargetManager.parseStatus(marked, "com.example.one").selected());
+    }
+
     @Test public void rejectsInvalidPackageNamesBeforeRootCommands() {
         assertFalse(ZygiskTargetManager.validPackage("com.example.app;reboot"));
         assertFalse(ZygiskTargetManager.validPackage("android"));

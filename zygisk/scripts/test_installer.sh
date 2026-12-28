@@ -47,4 +47,17 @@ cp "$DEVICE_CONFIG_FILE" "$TMP_DIR/device.before"
 cmp "$TMP_DIR/app.before" "$CONFIG_FILE"
 cmp "$TMP_DIR/device.before" "$DEVICE_CONFIG_FILE"
 
+# The real KernelSU entrypoint invokes the migration on an old installation,
+# reuses the existing backup on repeat, and leaves device.conf intact.
+cp "$ROOT/scripts/fixtures/legacy-app.conf" "$CONFIG_FILE"
+cp "$CONFIG_FILE" "$TMP_DIR/legacy.before"
+. "$TMP_DIR/customize.sh"
+cmp "$TMP_DIR/legacy.before" "$CONFIG_FILE.legacy-default-v1.0.14.bak"
+cmp "$TMP_DIR/device.before" "$DEVICE_CONFIG_FILE"
+if grep -Eq '^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$' "$CONFIG_FILE"; then exit 1; fi
+cp "$CONFIG_FILE" "$TMP_DIR/migrated.before"
+. "$TMP_DIR/customize.sh"
+cmp "$TMP_DIR/migrated.before" "$CONFIG_FILE"
+cmp "$TMP_DIR/legacy.before" "$CONFIG_FILE.legacy-default-v1.0.14.bak"
+
 echo 'KernelSU property-only installer tests passed'

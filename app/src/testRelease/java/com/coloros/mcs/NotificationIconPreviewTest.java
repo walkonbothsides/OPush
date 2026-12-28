@@ -14,7 +14,7 @@ import org.robolectric.annotation.Config;
 import java.io.File;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 32)
+@Config(sdk = 33)
 public class NotificationIconPreviewTest {
     private Context context;
 

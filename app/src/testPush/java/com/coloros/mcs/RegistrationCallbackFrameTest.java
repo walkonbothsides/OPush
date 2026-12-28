@@ -9,7 +9,7 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 32)
+@Config(sdk = 33)
 public class RegistrationCallbackFrameTest {
     public static String syntheticEncrypt(String value, boolean aes) { return (aes ? "aes:" : "legacy:") + value; }
     public static String failedEncrypt(String value, boolean aes) { return ""; }

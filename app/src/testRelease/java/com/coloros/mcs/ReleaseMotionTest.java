@@ -16,6 +16,7 @@ import android.widget.RadioButton;
 import android.widget.TextView;
 import java.time.Duration;
 import org.junit.Test;
+import org.junit.Rule;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
@@ -25,20 +26,23 @@ import org.robolectric.annotation.Config;
 import org.robolectric.util.ReflectionHelpers;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 32)
+@Config(sdk = 33)
 public class ReleaseMotionTest {
+    @Rule public MotionProbe probe = new MotionProbe();
     @Test public void statusPageOmitsRemovedPingAndRuntimeSummary() {
         var controller = Robolectric.buildActivity(ReleaseActivity.class);
         var activity = controller.get();
         activity.getPreferences(0).edit().clear().commit();
         controller.create().start().resume().visible();
+        probe.settle();
         try {
             var root = activity.getWindow().getDecorView();
-            assertNull(text(root, "即时心跳"));
-            assertNull(text(root, "当前运行摘要"));
-            assertNull(text(root, "会话阶段"));
-            assertNotNull(text(root, "重启服务"));
+            assertFalse(ConsoleSemantics.has(root, "即时心跳"));
+            assertFalse(ConsoleSemantics.has(root, "当前运行摘要"));
+            assertFalse(ConsoleSemantics.has(root, "会话阶段"));
+            assertTrue(ConsoleSemantics.has(root, "重启服务"));
         } finally {
+            probe.settle();
             controller.pause().stop().destroy();
         }
     }
@@ -51,6 +55,7 @@ public class ReleaseMotionTest {
                 .putString("region_selection", "CN").putString("service_region", "CN").commit();
         ReleaseSettingsLayoutTest.useFakeZygiskModule(activity, new ReleaseSettingsLayoutTest.FakeZygiskModule());
         controller.create().start().resume().visible();
+        probe.settle();
         try {
             var root = activity.getWindow().getDecorView();
             var ui = new ReleaseUi(activity);
@@ -62,23 +67,21 @@ public class ReleaseMotionTest {
             scroll.scrollTo(0, ui.dp(45));
             int original = scroll.getScrollY();
             assertTrue(original > 0);
-            var region = (View) text(root, "连接区域").getParent();
-            assertTrue(region.isClickable());
-            assertTrue(region.isFocusable());
-            assertTrue(region.getContentDescription().toString().contains("打开高级设置"));
-            View duration = (View) text(root, "长连接时长").getParent();
-            assertFalse(duration.isClickable());
-            region.performClick();
+            assertTrue(probe.clickable(root,"连接区域"));
+            assertEquals("打开高级设置",probe.clickLabel(root,"连接区域"));
+            assertFalse(probe.clickable(root,"长连接时长"));
+            assertTrue(probe.click(root,"连接区域"));
             ReleaseSettingsLayoutTest.settleMotion();
+            probe.settle();
             assertEquals(3, (int) ReflectionHelpers.<Integer>getField(activity, "selectedTab"));
             var settings = ReflectionHelpers.<ReleaseSettings>getField(activity, "settings");
             assertEquals(ReleaseSettings.Page.ADVANCED, settings.page);
-            assertNotNull(text(root, "推送区域"));
-            assertFalse(ReflectionHelpers.<Boolean>getField(settings, "regionExpanded"));
-            assertEquals(View.GONE, ReflectionHelpers.<View>getField(settings, "regionBody").getVisibility());
+            assertTrue(probe.has(root, "推送区域"));
+            assertFalse(probe.has(root,"欧洲"));
             assertEquals(ServiceRegion.Selection.CHINA, ServiceRegion.selection(activity));
             activity.onBackPressed();
             ReleaseSettingsLayoutTest.settleMotion();
+            probe.settle();
             assertEquals(0, (int) ReflectionHelpers.<Integer>getField(activity, "selectedTab"));
             assertEquals(ReleaseSettings.Page.HOME, settings.page);
             root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
@@ -87,16 +90,19 @@ public class ReleaseMotionTest {
             var restored = ReflectionHelpers.<android.widget.ScrollView>getField(activity, "scroll");
             ReflectionHelpers.callInstanceMethod(restored.getViewTreeObserver(), "dispatchOnPreDraw");
             assertEquals(original, restored.getScrollY());
-            assertNotNull(text(root, "连接区域"));
+            assertTrue(probe.has(root,"连接区域"));
             assertEquals(ServiceRegion.Selection.CHINA, ServiceRegion.selection(activity));
             // An ordinary settings entry still returns to the settings home, not status.
             ReleaseSettingsLayoutTest.open(root, "设置", "高级设置");
             ReleaseSettingsLayoutTest.settleMotion();
+            probe.settle();
             activity.onBackPressed();
             ReleaseSettingsLayoutTest.settleMotion();
+            probe.settle();
             assertEquals(3, (int) ReflectionHelpers.<Integer>getField(activity, "selectedTab"));
             assertEquals(ReleaseSettings.Page.HOME, settings.page);
         } finally {
+            probe.settle();
             controller.pause().stop().destroy();
         }
     }
@@ -123,20 +129,26 @@ public class ReleaseMotionTest {
         activity.getPreferences(0).edit().clear()
                 .putInt("release_console_tab", 1).commit();
         controller.create().start().resume().visible();
+        probe.settle();
         try {
             var root = activity.getWindow().getDecorView();
-            var header = (ViewGroup) ReflectionHelpers.getField(activity, "appsFilterHost");
-            var list = (ViewGroup) ReflectionHelpers.getField(activity, "appsListHost");
-            assertNotNull(header);
-            assertNotNull(list);
+            int chip=probe.id(root,"TPNS 1");
+            int search=probe.id(root,"应用名称或包名");
+            var host=probe.owner(root,"TPNS 1");
+            assertTrue(chip>=0 && search>=0);
+            assertTrue(probe.has(root,"synthetic.motion.tpns"));
+            assertTrue(probe.has(root,"synthetic.motion.other"));
 
-            text(root, "TPNS 1").performClick();
+            assertTrue(probe.click(root,"TPNS 1"));
+            probe.settle();
 
-            assertSame(header, ReflectionHelpers.getField(activity, "appsFilterHost"));
-            assertSame(list, ReflectionHelpers.getField(activity, "appsListHost"));
-            assertNotNull(text(root, "synthetic.motion.tpns"));
-            assertNull(text(root, "synthetic.motion.other"));
+            assertEquals(chip,probe.id(root,"TPNS 1"));
+            assertEquals(search,probe.id(root,"应用名称或包名"));
+            assertSame(host,probe.owner(root,"TPNS 1"));
+            assertTrue(probe.has(root,"synthetic.motion.tpns"));
+            assertFalse(probe.has(root,"synthetic.motion.other"));
         } finally {
+            probe.settle();
             controller.pause().stop().destroy();
         }
     }
@@ -146,17 +158,23 @@ public class ReleaseMotionTest {
         var activity = controller.get();
         activity.getPreferences(0).edit().clear()
                 .putInt("release_console_tab", 3).commit();
-        controller.create();
+        controller.create().start().resume().visible();
+        probe.settle();
         try {
             var root = activity.getWindow().getDecorView();
-            ReleaseSettingsLayoutTest.open(root, "通知图标", "图标库", "下载线路");
+            assertTrue(probe.click(root,"通知图标"));
+            ReleaseSettingsLayoutTest.settleMotion(); probe.settle();
+            assertTrue(probe.click(root,"图标库"));
+            ReleaseSettingsLayoutTest.settleMotion(); probe.settle();
+            assertTrue(probe.click(root,"下载线路"));
             var dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog();
             assertNotNull(dialog);
             assertNotNull(dialog.getWindow());
             assertEquals(R.style.ReleaseDialogAnimation,
                     dialog.getWindow().getAttributes().windowAnimations);
         } finally {
-            controller.destroy();
+            probe.settle();
+            controller.pause().stop().destroy();
         }
     }
 
@@ -167,10 +185,12 @@ public class ReleaseMotionTest {
                 .putInt("release_console_tab", 3).commit();
         ReleaseSettingsLayoutTest.useFakeZygiskModule(activity, new ReleaseSettingsLayoutTest.FakeZygiskModule());
         controller.create().start().resume().visible();
+        probe.settle();
         try {
             var root = activity.getWindow().getDecorView();
             ReleaseSettingsLayoutTest.open(root, "高级设置");
             ReleaseSettingsLayoutTest.settleMotion();
+            probe.settle();
             ReleaseSettingsLayoutTest.awaitZygisk(activity);
             ReleaseSettingsLayoutTest.open(root, "Zygisk 目标应用");
             var dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog();
@@ -184,6 +204,7 @@ public class ReleaseMotionTest {
                     .getDisplayMetrics().density));
             assertEquals(expected, attributes.width);
         } finally {
+            probe.settle();
             controller.pause().stop().destroy();
         }
     }
@@ -214,17 +235,20 @@ public class ReleaseMotionTest {
         activity.getPreferences(0).edit().clear()
                 .putInt("release_console_tab", 1).commit();
         controller.create().start().resume().visible();
+        probe.settle();
         try {
             var root = activity.getWindow().getDecorView();
             root.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
                     View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY));
             root.layout(0, 0, 1080, 1920);
-            description(root, "动效应用，查看应用详情").performClick();
+            probe.settle();
+            assertTrue(probe.click(root,"动效应用"));
             assertTrue(ReflectionHelpers.getField(activity, "outgoingPage") instanceof android.widget.ScrollView);
             Shadows.shadowOf(Looper.getMainLooper()).idleFor(
                     Duration.ofMillis(ReleaseUi.MOTION_PAGE_MS + 120L));
             assertNull(ReflectionHelpers.getField(activity, "outgoingPage"));
         } finally {
+            probe.settle();
             controller.pause().stop().destroy();
         }
     }
@@ -234,9 +258,10 @@ public class ReleaseMotionTest {
         var activity = controller.get();
         activity.getPreferences(0).edit().clear().putInt("release_console_tab", 2).commit();
         controller.create().start().resume().visible();
+        probe.settle();
         try {
             var root = activity.getWindow().getDecorView();
-            ReleaseSettingsLayoutTest.open(root, "设置");
+            assertTrue(probe.click(root,"设置"));
             root.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
                     View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY));
             root.layout(0, 0, 1080, 1920);
@@ -248,11 +273,13 @@ public class ReleaseMotionTest {
             ReleaseSettingsLayoutTest.open(root, "通知图标");
             assertSame(settings, ReflectionHelpers.getField(activity, "outgoingPage"));
             ReleaseSettingsLayoutTest.settleMotion();
+            probe.settle();
             assertNull(ReflectionHelpers.getField(activity, "outgoingPage"));
             View incoming = ReflectionHelpers.getField(activity, "scroll");
             assertEquals(1f, incoming.getAlpha(), 0f);
             assertEquals(0f, incoming.getTranslationX(), 0f);
         } finally {
+            probe.settle();
             controller.pause().stop().destroy();
         }
     }
@@ -263,42 +290,34 @@ public class ReleaseMotionTest {
         activity.getPreferences(0).edit().clear().putInt("release_console_tab", 3).commit();
         ReleaseSettingsLayoutTest.useFakeZygiskModule(activity, new ReleaseSettingsLayoutTest.FakeZygiskModule());
         controller.create().start().resume().visible();
+        probe.settle();
         try {
             ReleaseSettingsLayoutTest.settleMotion();
+            probe.settle();
             layoutNavigation(activity);
             var root = activity.getWindow().getDecorView();
-            var target = ReleaseSettingsLayoutTest.clickableRow(root, "高级设置");
-            assertTrue(target.isShown());
-            assertTrue(target.getWidth() > 0 && target.getHeight() > 0);
-            var visible = new android.graphics.Rect();
-            assertTrue(target.getGlobalVisibleRect(visible));
-            int[] decorLocation = new int[2];
-            root.getLocationOnScreen(decorLocation);
-            int[] point = {visible.centerX() - decorLocation[0], visible.centerY() - decorLocation[1]};
-            var received = new java.util.ArrayList<Integer>();
-            target.setOnTouchListener((view, event) -> {
-                received.add(event.getActionMasked());
-                return false;
-            });
+            probe.settle();
+            int target=probe.id(root,"高级设置");
+            assertTrue(target>=0);
+            int[] point=probe.center(root,"高级设置");
             long downTime = android.os.SystemClock.uptimeMillis();
             assertTrue(dispatchTap(activity, android.view.MotionEvent.ACTION_DOWN, downTime, point));
             Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(110));
-            assertTrue("Advanced row must receive DOWN before refresh: " + visible + " decor "
-                    + java.util.Arrays.toString(decorLocation) + " touch " + java.util.Arrays.toString(point)
-                    + " events " + received, received.contains(android.view.MotionEvent.ACTION_DOWN));
-            // A changed visible home setting forces a real rebuild if touch protection is absent.
+            assertTrue("Actual DOWN should engage touch guard",
+                    ReflectionHelpers.<Boolean>getField(activity, "settingsTouchActive"));
             var service = activity.getSharedPreferences(ReleaseServiceController.STATE, 0);
             service.edit().putBoolean("enabled", !service.getBoolean("enabled", true)).commit();
             ReflectionHelpers.callInstanceMethod(activity, "render");
-            assertSame(target, ReleaseSettingsLayoutTest.clickableRow(root, "高级设置"));
-            assertFalse(received.contains(android.view.MotionEvent.ACTION_CANCEL));
-            layoutNavigation(activity);
+            assertEquals(target,probe.id(root,"高级设置"));
+            assertTrue(ReflectionHelpers.<Boolean>getField(activity, "refreshDeferredByTouch"));
             dispatchTap(activity, android.view.MotionEvent.ACTION_UP, downTime, point);
             Shadows.shadowOf(Looper.getMainLooper()).idle();
+            probe.settle();
             var settings = ReflectionHelpers.<ReleaseSettings>getField(activity, "settings");
             assertEquals("Refresh must not swallow an in-progress actual tap",
                     ReleaseSettings.Page.ADVANCED, settings.page);
         } finally {
+            probe.settle();
             controller.pause().stop().destroy();
         }
     }
@@ -309,117 +328,129 @@ public class ReleaseMotionTest {
         activity.getPreferences(0).edit().clear().putInt("release_console_tab", 3).commit();
         ReleaseSettingsLayoutTest.useFakeZygiskModule(activity, new ReleaseSettingsLayoutTest.FakeZygiskModule());
         controller.create().start().resume().visible();
+        probe.settle();
         try {
             var main = Shadows.shadowOf(Looper.getMainLooper());
             var root = activity.getWindow().getDecorView();
             var settings = ReflectionHelpers.<ReleaseSettings>getField(activity, "settings");
             ReleaseSettingsLayoutTest.settleMotion();
+            probe.settle();
             for (int i = 0; i < 36; i++) {
                 // Every fourth cycle re-enters during the previous return motion.
                 if (i > 0 && i % 4 == 0) main.idleFor(Duration.ofMillis(310));
                 else ReleaseSettingsLayoutTest.settleMotion();
+                probe.settle();
                 layoutNavigation(activity);
                 assertEquals("home " + i, ReleaseSettings.Page.HOME, settings.page);
-                var row = ReleaseSettingsLayoutTest.clickableRow(root, "高级设置");
+                int row = ConsoleSemantics.id(root,"高级设置");assertTrue(row>=0);
                 ReflectionHelpers.callInstanceMethod(activity, "render");
-                assertSame("unchanged home must not recreate live row", row,
-                        ReleaseSettingsLayoutTest.clickableRow(root, "高级设置"));
+                assertEquals("unchanged home must not recreate live row",row,ConsoleSemantics.id(root,"高级设置"));
                 layoutNavigation(activity);
-                tapWithRefresh(activity, row, i % 3 == 0 ? 30 : 0);
+                tapWithRefresh(activity, "高级设置", i % 3 == 0 ? 30 : 0);
                 assertEquals("entry " + i, ReleaseSettings.Page.ADVANCED, settings.page);
                 if (i % 4 == 1) {
                     // Immediate system Back even if entry animation hasn't settled.
                     activity.onBackPressed();
                 } else {
                     ReleaseSettingsLayoutTest.settleMotion();
+                    probe.settle();
                     layoutNavigation(activity);
-                    var region = ReleaseSettingsLayoutTest.clickableRow(root, "推送区域");
-                    var targets = ReleaseSettingsLayoutTest.clickableRow(root, "Zygisk 目标应用");
+                    int region=ConsoleSemantics.id(root,"推送区域");assertTrue(region>=0);
+                    int targets=ConsoleSemantics.id(root,"Zygisk 目标应用");assertTrue(targets>=0);
                     ReflectionHelpers.callInstanceMethod(activity, "render");
-                    assertSame(region, ReleaseSettingsLayoutTest.clickableRow(root, "推送区域"));
+                    assertEquals(region,ConsoleSemantics.id(root,"推送区域"));
                     // Model callback may legitimately change the target row once.
-                    if (targets.isEnabled()) assertSame(targets,
-                            ReleaseSettingsLayoutTest.clickableRow(root, "Zygisk 目标应用"));
-                    var back = ReflectionHelpers.<View>getField(activity, "settingsBack");
-                    tapWithRefresh(activity, back, 10);
+                    if(ConsoleSemantics.enabled(root,"Zygisk 目标应用"))assertEquals(targets,ConsoleSemantics.id(root,"Zygisk 目标应用"));
+                    tapWithRefresh(activity,"返回",10);
                 }
                 assertEquals("return " + i, ReleaseSettings.Page.HOME, settings.page);
             }
             ReleaseSettingsLayoutTest.settleMotion();
+            probe.settle();
             assertQuiescentNavigation(activity);
             // Navigate another settings page, then return and enter Advanced again.
             ReleaseSettingsLayoutTest.open(root, "通知图标");
             ReleaseSettingsLayoutTest.settleMotion();
+            probe.settle();
             activity.onBackPressed();
             ReleaseSettingsLayoutTest.settleMotion();
+            probe.settle();
             layoutNavigation(activity);
-            tapWithRefresh(activity, ReleaseSettingsLayoutTest.clickableRow(root, "高级设置"), 20);
+            tapWithRefresh(activity,"高级设置",20);
             assertEquals(ReleaseSettings.Page.ADVANCED, settings.page);
             activity.onBackPressed();
             ReleaseSettingsLayoutTest.settleMotion();
+            probe.settle();
             assertQuiescentNavigation(activity);
         } finally {
+            probe.settle();
             controller.pause().stop().destroy();
         }
     }
 
-    @Test public void statusShortcutAndAdvancedControlsSurviveTouchAndCancelledGesture() throws Exception {
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h800dp") public void statusShortcutAndAdvancedControlsSurviveTouchAndCancelledGesture() throws Exception {
         var controller = Robolectric.buildActivity(ReleaseActivity.class);
         var activity = controller.get();
         activity.getPreferences(0).edit().clear().putInt("release_console_tab", 0).commit();
         ReleaseSettingsLayoutTest.useFakeZygiskModule(activity, new ReleaseSettingsLayoutTest.FakeZygiskModule());
         controller.create().start().resume().visible();
+        probe.settle();
         try {
             var root = activity.getWindow().getDecorView();
             var settings = ReflectionHelpers.<ReleaseSettings>getField(activity, "settings");
             for (int i = 0; i < 12; i++) {
                 ReleaseSettingsLayoutTest.settleMotion();
+                probe.settle();
                 layoutRealWindow(activity);
-                View metric = (View) text(root, "连接区域").getParent();
-                tapWithRefresh(activity, metric, 15);
+                tapWithRefresh(activity, "连接区域", 15);
                 assertEquals(ReleaseSettings.Page.ADVANCED, settings.page);
                 ReleaseSettingsLayoutTest.settleMotion();
+            probe.settle();
                 ReleaseSettingsLayoutTest.awaitZygisk(activity);
                 ReflectionHelpers.callInstanceMethod(activity, "render");
                 layoutRealWindow(activity);
                 if (i == 0) {
                     // Force changed remainder data during a legitimate clickable model row.
-                    var model = ReleaseSettingsLayoutTest.clickableRow(root, "伪装机型");
-                    assertTrue(model.isEnabled());
-                    int[] point = visibleCenter(activity, model);
-                    long time = android.os.SystemClock.uptimeMillis();
-                    assertTrue(dispatchTap(activity, android.view.MotionEvent.ACTION_DOWN, time, point));
-                    activity.getSharedPreferences("zygisk_targets", 0).edit()
-                            .putString("value", "synthetic.changed\n").commit();
-                    ReflectionHelpers.callInstanceMethod(activity, "render");
-                    assertSame(model, ReleaseSettingsLayoutTest.clickableRow(root, "伪装机型"));
-                    dispatchTap(activity, android.view.MotionEvent.ACTION_UP, time, point);
+                    probe.settle();
+                    int model=probe.id(root,"伪装机型");
+                    assertTrue(ConsoleSemantics.enabled(root,"伪装机型"));
+                    int[] point=probe.center(root,"伪装机型");
+                    long time=android.os.SystemClock.uptimeMillis();
+                    assertTrue(dispatchTap(activity, android.view.MotionEvent.ACTION_DOWN,time,point));
+                    activity.getSharedPreferences("zygisk_targets",0).edit()
+                            .putString("value","synthetic.changed\n").commit();
+                    ReflectionHelpers.callInstanceMethod(activity,"render");
+                    assertEquals(model,probe.id(root,"伪装机型"));
+                    dispatchTap(activity,android.view.MotionEvent.ACTION_UP,time,point);
                     Shadows.shadowOf(Looper.getMainLooper()).idle();
-                    var dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog();
+                    var dialog=org.robolectric.shadows.ShadowDialog.getLatestDialog();
                     assertTrue(dialog.isShowing());
                     dialog.dismiss(); // Never choose or write a profile.
                     ReleaseSettingsLayoutTest.settleMotion();
-                    layoutRealWindow(activity);
-                    var region = ReleaseSettingsLayoutTest.clickableRow(root, "推送区域");
-                    point = visibleCenter(activity, region);
-                    time = android.os.SystemClock.uptimeMillis();
-                    dispatchTap(activity, android.view.MotionEvent.ACTION_DOWN, time, point);
-                    ReflectionHelpers.callInstanceMethod(activity, "render");
-                    dispatchTap(activity, android.view.MotionEvent.ACTION_CANCEL, time, point);
+                    probe.settle();
+                    point=probe.center(root,"推送区域");
+                    time=android.os.SystemClock.uptimeMillis();
+                    dispatchTap(activity,android.view.MotionEvent.ACTION_DOWN,time,point);
+                    ReflectionHelpers.callInstanceMethod(activity,"render");
+                    dispatchTap(activity,android.view.MotionEvent.ACTION_CANCEL,time,point);
                     Shadows.shadowOf(Looper.getMainLooper()).idle();
-                    assertFalse(ReflectionHelpers.<Boolean>getField(activity, "settingsTouchActive"));
-                    assertFalse(ReflectionHelpers.<Boolean>getField(activity, "refreshDeferredByTouch"));
-                    assertFalse(ReflectionHelpers.<Boolean>getField(settings, "regionExpanded"));
-                    tapWithRefresh(activity, region, 12);
-                    assertTrue(ReflectionHelpers.<Boolean>getField(settings, "regionExpanded"));
+                    probe.settle();
+                    assertFalse(ReflectionHelpers.<Boolean>getField(activity,"settingsTouchActive"));
+                    assertFalse(ReflectionHelpers.<Boolean>getField(activity,"refreshDeferredByTouch"));
+                    assertFalse(probe.has(root,"欧洲"));
+                    tapWithRefresh(activity,"推送区域",12);
+                    probe.settle();
+                    assertTrue(probe.has(root,"欧洲"));
                 }
                 activity.onBackPressed();
                 ReleaseSettingsLayoutTest.settleMotion();
+                probe.settle();
                 assertEquals(0, (int) ReflectionHelpers.<Integer>getField(activity, "selectedTab"));
                 assertEquals(ReleaseSettings.Page.HOME, settings.page);
                 assertQuiescentNavigation(activity);
             }
         } finally {
+            probe.settle();
             controller.pause().stop().destroy();
         }
     }
@@ -435,44 +466,17 @@ public class ReleaseMotionTest {
         assertFalse(ReflectionHelpers.<Boolean>getField(activity, "settingsTouchActive"));
     }
 
-    private static int[] visibleCenter(ReleaseActivity activity, View view) {
-        var visible = new android.graphics.Rect();
-        if (!view.getGlobalVisibleRect(visible)) {
-            var scroll = ReflectionHelpers.<android.widget.ScrollView>getField(activity, "scroll");
-            int[] target = new int[2], viewport = new int[2];
-            view.getLocationInWindow(target);
-            scroll.getLocationInWindow(viewport);
-            scroll.scrollBy(0, target[1] - viewport[1] - new ReleaseUi(activity).dp(24));
-            View root = activity.getWindow().getDecorView();
-            int width = root.getWidth(), height = root.getHeight();
-            root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
-            root.layout(0, 0, width, height);
-        }
-        var diagnosticScroll = ReflectionHelpers.<android.widget.ScrollView>getField(activity, "scroll");
-        int[] location = new int[2], scrollLocation = new int[2];
-        view.getLocationInWindow(location);
-        diagnosticScroll.getLocationInWindow(scrollLocation);
-        assertTrue("Expected actual visible target: " + view.getContentDescription() + " loc="
-                + java.util.Arrays.toString(location) + " size=" + view.getWidth() + "x" + view.getHeight()
-                + " scrollLoc=" + java.util.Arrays.toString(scrollLocation) + " scrollSize="
-                + diagnosticScroll.getWidth() + "x" + diagnosticScroll.getHeight()
-                + " scrollY=" + diagnosticScroll.getScrollY() + " contentHeight="
-                + diagnosticScroll.getChildAt(0).getHeight() + " attached=" + view.isAttachedToWindow(),
-                view.getGlobalVisibleRect(visible));
-        int[] decor = new int[2];
-        activity.getWindow().getDecorView().getLocationOnScreen(decor);
-        return new int[]{visible.centerX() - decor[0], visible.centerY() - decor[1]};
-    }
-
-    private static void tapWithRefresh(ReleaseActivity activity, View target, int delayMs) {
-        var point = visibleCenter(activity, target);
-        long time = android.os.SystemClock.uptimeMillis();
-        assertTrue(dispatchTap(activity, android.view.MotionEvent.ACTION_DOWN, time, point));
-        if (delayMs > 0) Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(delayMs));
-        ReflectionHelpers.callInstanceMethod(activity, "render");
-        dispatchTap(activity, android.view.MotionEvent.ACTION_UP, time, point);
+    private void tapWithRefresh(ReleaseActivity activity,String label,int delayMs){
+        probe.settle();
+        int[] point=probe.center(activity.getWindow().getDecorView(),label);
+        long t=android.os.SystemClock.uptimeMillis();
+        assertTrue("Actual DOWN for "+label+" at "+java.util.Arrays.toString(point),
+                dispatchTap(activity,android.view.MotionEvent.ACTION_DOWN,t,point));
+        if(delayMs>0)Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(delayMs));
+        ReflectionHelpers.callInstanceMethod(activity,"render");
+        dispatchTap(activity,android.view.MotionEvent.ACTION_UP,t,point);
         Shadows.shadowOf(Looper.getMainLooper()).idle();
+        probe.settle();
     }
 
     private static void layoutRealWindow(ReleaseActivity activity) {
@@ -506,6 +510,7 @@ public class ReleaseMotionTest {
         activity.getPreferences(0).edit().clear()
                 .putInt("release_console_tab", 3).commit();
         controller.create().start().resume().visible();
+        probe.settle();
         try {
             var root = activity.getWindow().getDecorView();
             root.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
@@ -519,8 +524,8 @@ public class ReleaseMotionTest {
             assertNotNull(ReflectionHelpers.getField(activity, "outgoingHeader"));
             assertEquals(1080f, header.getTranslationX(), .5f);
             assertEquals(header.getTranslationX(), page.getTranslationX(), .5f);
-            View connection = ReflectionHelpers.getField(activity, "connectionLine");
-            assertEquals(View.GONE, connection.getVisibility());
+            String connection=ReleaseDashboardState.read(activity).connectionHeadline();
+            assertFalse(ConsoleSemantics.has(header,connection));
             root.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
                     View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY));
             root.layout(0, 0, 1080, 1920);
@@ -533,6 +538,7 @@ public class ReleaseMotionTest {
             assertEquals(0f, header.getTranslationX(), .5f);
             assertEquals(0f, page.getTranslationX(), .5f);
         } finally {
+            probe.settle();
             controller.pause().stop().destroy();
         }
     }
@@ -542,6 +548,7 @@ public class ReleaseMotionTest {
         var activity = controller.get();
         activity.getPreferences(0).edit().putInt("release_console_tab", 3).commit();
         controller.create().start().resume().visible();
+        probe.settle();
         try {
             ReleaseWallpaperController wallpaper = ReflectionHelpers.getField(activity, "wallpaper");
             var bitmap = android.graphics.Bitmap.createBitmap(160, 90,
@@ -571,6 +578,7 @@ public class ReleaseMotionTest {
             assertNull(subpageHeader.getBackground());
             assertEquals(crop, image.getImageMatrix());
         } finally {
+            probe.settle();
             controller.pause().stop().destroy();
         }
     }
@@ -581,6 +589,7 @@ public class ReleaseMotionTest {
         activity.getPreferences(0).edit().clear()
                 .putInt("release_console_tab", 3).commit();
         controller.create().start().resume().visible();
+        probe.settle();
         try {
             var root = activity.getWindow().getDecorView();
             root.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
@@ -589,16 +598,18 @@ public class ReleaseMotionTest {
             ReleaseSettingsLayoutTest.open(root, "通知图标");
             activity.onBackPressed();
             ReleaseSettingsLayoutTest.settleMotion();
+            probe.settle();
 
             var navigation = (View) ReflectionHelpers.getField(activity, "navigationContainer");
-            var back = (View) ReflectionHelpers.getField(activity, "settingsBack");
+            var activeHeader=(View)ReflectionHelpers.getField(activity,"header");
             assertEquals(View.VISIBLE, navigation.getVisibility());
             assertEquals(1f, navigation.getAlpha(), .01f);
             assertEquals(0f, navigation.getTranslationY(), .5f);
-            assertEquals(View.GONE, back.getVisibility());
-            assertEquals(1f, back.getAlpha(), .01f);
-            assertEquals(0f, back.getTranslationY(), .5f);
+            assertFalse(ConsoleSemantics.has(activeHeader,"返回"));
+            assertEquals(1f,activeHeader.getAlpha(),.01f);
+            assertEquals(0f,activeHeader.getTranslationY(),.5f);
         } finally {
+            probe.settle();
             controller.pause().stop().destroy();
         }
     }
@@ -609,33 +620,35 @@ public class ReleaseMotionTest {
         activity.getPreferences(0).edit().clear()
                 .putInt("release_console_tab", 3).commit();
         controller.create().start().resume().visible();
+        probe.settle();
         try {
             var root = activity.getWindow().getDecorView();
             ReleaseSettingsLayoutTest.open(root, "通知图标");
             root.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
                     View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY));
             root.layout(0, 0, 1080, 1920);
-            var anip = (RadioButton) text(root, "ANIP 适配图标");
-            assertNotNull(anip);
-            var group = (ViewGroup) anip.getParent();
-            int before = anip.getCurrentTextColor();
-            var pill = (ReleaseUi.SegmentPillDrawable)
-                    ((LayerDrawable) group.getBackground()).getDrawable(1);
-            float beforeLeft = pill.left();
-            assertTrue(beforeLeft > 0);
-
-            anip.performClick();
-
-            assertEquals(NotificationIconCatalog.Mode.ANIP,
-                    NotificationIconCatalog.mode(activity));
-            assertSame(group, text(root, "ANIP 适配图标").getParent());
-            Shadows.shadowOf(Looper.getMainLooper()).idleFor(
-                    Duration.ofMillis(ReleaseUi.SEGMENT_DURATION_MS + 100L));
-            assertSame(group, text(root, "ANIP 适配图标").getParent());
-            assertNotEquals(before, anip.getCurrentTextColor());
-            assertEquals(group.getChildAt(2).getLeft(), pill.left(), .5f);
-            assertTrue(pill.left() > beforeLeft);
+            probe.settle();
+            String label="ANIP 适配图标";
+            String pill="classic-icon-pill";
+            int group=probe.tagId(root,"classic-icon-modes");
+            int original=probe.tagId(root,pill);
+            assertTrue(group>=0 && original>=0);
+            float before=probe.tagBounds(root,pill).getLeft();
+            probe.pause();
+            assertTrue(probe.click(root,label));
+            assertEquals(NotificationIconCatalog.Mode.ANIP,NotificationIconCatalog.mode(activity));
+            probe.advance(96);
+            float middle=probe.tagBounds(root,pill).getLeft();
+            assertEquals(group,probe.tagId(root,"classic-icon-modes"));
+            assertEquals(original,probe.tagId(root,pill));
+            probe.advance(380);
+            float after=probe.tagBounds(root,pill).getLeft();
+            assertTrue("Shared pill must traverse position: "+before+" -> "+middle+" -> "+after,
+                    before<middle && middle<after);
+            assertEquals(after,probe.bounds(root,label).getLeft(),1.5f);
+            assertTrue(probe.selected(root,label));
         } finally {
+            probe.settle();
             controller.pause().stop().destroy();
         }
     }
@@ -649,14 +662,17 @@ public class ReleaseMotionTest {
         activity.getPreferences(0).edit().clear()
                 .putInt("release_console_tab", 0).commit();
         controller.create().start().resume().visible();
+        probe.settle();
         try {
             var root = activity.getWindow().getDecorView();
-            var headline = (TextView) ReflectionHelpers.getField(activity, "statusHeadline");
-            var description = (org.tiqian.android.view.CjkTextView) ReflectionHelpers.getField(activity, "statusDescription");
-            assertNotNull(headline);
-            assertNotNull(description);
-            assertEquals("正在建立连接", headline.getText().toString());
-
+            String before="正在建立连接";
+            assertTrue(probe.has(root,before));
+            int headline=probe.id(root,before);
+            var owner=probe.owner(root,before);
+            String descriptionBefore=ReleaseDashboardState.read(activity).sessionDescription();
+            assertFalse(descriptionBefore.isEmpty());
+            assertTrue(probe.has(root,descriptionBefore));
+            int descriptionId=probe.id(root,descriptionBefore);
             context.getSharedPreferences(CnSessionService.STATE, 0).edit()
                     .putString("phase", "BACKOFF")
                     .putInt("consecutive_failures", 2)
@@ -665,11 +681,17 @@ public class ReleaseMotionTest {
             Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(
                     ReleaseUi.MOTION_TEXT_OUT_MS + ReleaseUi.MOTION_TEXT_IN_MS + 120L));
 
-            assertSame(headline, ReflectionHelpers.getField(activity, "statusHeadline"));
-            assertSame(description, ReflectionHelpers.getField(activity, "statusDescription"));
-            assertEquals("连接中断，正在重试", headline.getText().toString());
+            probe.settle();
+            String after="连接中断，正在重试";
+            assertTrue(probe.has(root,after));
+            assertEquals(headline,probe.id(root,after));
+            assertSame(owner,probe.owner(root,after));
+            String descriptionAfter="第 2 次连续失败，计划 5 秒后重试。";
+            assertTrue(probe.has(root,descriptionAfter));
+            assertEquals(descriptionId,probe.id(root,descriptionAfter));
             assertTrue(root.isAttachedToWindow());
         } finally {
+            probe.settle();
             controller.pause().stop().destroy();
         }
     }

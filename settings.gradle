@@ -6,10 +6,6 @@ dependencyResolutionManagement {
     repositories {
         google(); mavenCentral()
         exclusiveContent {
-            forRepository { maven { url 'https://api.xposed.info/' } }
-            filter { includeGroup 'de.robv.android.xposed' }
-        }
-        exclusiveContent {
             forRepository { maven { url 'https://registry.tiqian.org/maven/' } }
             filter { includeGroup 'org.tiqian' }
         }

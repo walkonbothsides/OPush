@@ -30,7 +30,7 @@ final class NotificationImageDeviceChecks {
                 "timeout", "too_large", "bad_image", "not_observed").contains(status) ? status : "unknown");
         out.putBoolean("last_receipt_owner_is_qq", "com.tencent.mobileqq".equals(state.getString("notification_owner_package", "")));
         String mode = state.getString("notification_delivery_mode", "none");
-        out.putString("last_receipt_delivery_mode", java.util.Set.of("none", "local", "system_delegate", "lsposed", "mixed").contains(mode) ? mode : "unknown");
+        out.putString("last_receipt_delivery_mode", java.util.Set.of("none", "local", "system_delegate", "mixed").contains(mode) ? mode : "unknown");
         var manager = c.getSystemService(NotificationManager.class);
         out.putBoolean("qq_system_delegate_available", manager.canNotifyAsPackage("com.tencent.mobileqq"));
         var setup = c.getSharedPreferences(RootNotificationDelegation.STATE, 0);

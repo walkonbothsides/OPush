@@ -35,7 +35,7 @@ final class DiagnosticPackage {
             crashes/        本应用未捕获异常记录（仅类名和调用栈帧）
 
             未包含：系统 logcat、dmesg、其他应用的数据、其他进程的 maps、
-            /data/tombstones、/data/anr、Magisk 模块列表或 LSPosed 数据库。
+            /data/tombstones、/data/anr、Magisk 模块列表。
             普通应用无法读取这些系统级目录；诊断包只覆盖本应用作用域。
 
             默认不包含消息正文、通知标题正文、RegistrationID 或设备标识。
@@ -209,7 +209,7 @@ final class DiagnosticPackage {
         put(manifest, "redaction", state.optJSONObject("logOptions"));
         put(manifest, "excluded", new JSONArray(java.util.List.of(
                 "system logcat", "dmesg", "tombstones", "anr", "other apps' data",
-                "other processes' maps", "Magisk modules", "LSPosed database")));
+                "other processes' maps", "Magisk modules")));
         var files = new JSONArray();
         for (var entry : entries.entrySet()) {
             var item = new JSONObject();

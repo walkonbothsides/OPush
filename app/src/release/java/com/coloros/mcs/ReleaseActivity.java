@@ -1,8 +1,6 @@
 package com.coloros.mcs;
 
 import android.Manifest;
-import android.app.Activity;
-import android.app.Dialog;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
@@ -12,26 +10,16 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
-import android.text.SpannableString;
-import android.text.Spanned;
-import android.text.style.ForegroundColorSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
-import android.widget.Button;
-import android.widget.EditText;
 import android.widget.FrameLayout;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import java.util.List;
-import java.util.HashMap;
-import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -39,7 +27,7 @@ import java.util.concurrent.Executors;
  * Native Release console. All values are projections of durable Framework state.
  * Optional controls report whether their configuration is active.
  */
-public final class ReleaseActivity extends Activity {
+public final class ReleaseActivity extends androidx.activity.ComponentActivity {
     private static final String SELECTED_TAB = "release_console_tab";
     private static final String SELECTED_FILTER = "release_console_filter";
     private static final String SELECTED_PROVIDER = "release_console_provider";
@@ -52,6 +40,9 @@ public final class ReleaseActivity extends Activity {
     private ReleaseUi ui;
     private int selectedTab = TAB_STATUS;
     private int navigationTab = -1;
+    private final int[] primaryTabScroll = new int[4];
+    private final java.util.ArrayList<ClassicTabVisual> classicTabVisuals = new java.util.ArrayList<>();
+    private int classicTabGeneration;
     private ScrollView outgoingPage;
     private boolean settingsTouchActive;
     private boolean refreshDeferredByTouch;
@@ -70,18 +61,11 @@ public final class ReleaseActivity extends Activity {
     private LinearLayout root;
     private FrameLayout body;
     private LinearLayout content;
-    private LinearLayout navigation;
+    private ConsoleNav composeNav;
     private LinearLayout navigationContainer;
     private LinearLayout connectionLine;
     private View settingsBack;
-    private LinearLayout appsFilterHost;
-    private List<ReleaseDashboardState.Client> displayedClients;
-    private EditText appSearch;
     private String appQuery = "";
-    private LinearLayout appsListHost;
-    private boolean appsListAnimating;
-    private final Map<TextView, ReleaseDashboardState.ClientFilter> filterChips = new HashMap<>();
-    private final Map<TextView, SupportedPushApps.Provider> providerChips = new HashMap<>();
     private ScrollView scroll;
     private TextView headerStatus;
     private TextView headerDot;
@@ -91,6 +75,12 @@ public final class ReleaseActivity extends Activity {
     private org.tiqian.android.view.CjkTextView statusDescription;
     private boolean suppressingDelegationToggle;
     private boolean appearanceRecreatePending;
+    private boolean appearanceStyleSwitch;
+    private boolean appearanceRecreating;
+    private ReleaseAppearance.Style renderedStyle;
+    private FrameLayout appearanceFrame;
+    private long appearanceSnapshotToken;
+    private final AppearanceStyleMotion styleMotion = new AppearanceStyleMotion();
     private int headerLineGeneration;
     private static final android.view.animation.Interpolator SETTINGS_EASING =
             new android.view.animation.PathInterpolator(.28f, .08f, .26f, 1f);
@@ -128,10 +118,10 @@ public final class ReleaseActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        renderedStyle = ReleaseAppearance.style(this);
         ui = new ReleaseUi(this);
         iconPreview = new ReleaseIconPreview(this, ui, iconPreviewWorker);
-        settings = new ReleaseSettings(this, ui, new SettingsHost(), iconPreview, zygiskWorker,
-                script -> moduleRoot.run(script));
+        settings = new ReleaseSettings(this, ui, new SettingsHost(), iconPreview, zygiskWorker, zygisk);
         logs = new ReleaseLogs(this, ui);
         configureBars();
         selectedTab = getPreferences(MODE_PRIVATE).getInt(SELECTED_TAB, TAB_STATUS);
@@ -149,24 +139,36 @@ public final class ReleaseActivity extends Activity {
             selectedProvider = null;
         }
         if (state != null) {
+            int[] savedPrimaryScroll=state.getIntArray("primary_tab_scroll");
+            if(savedPrimaryScroll!=null && savedPrimaryScroll.length==primaryTabScroll.length)
+                System.arraycopy(savedPrimaryScroll,0,primaryTabScroll,0,primaryTabScroll.length);
             selectedClientScope = state.getString("client_scope");
             appQuery = state.getString("app_query", "");
             appListScroll = state.getInt("app_list_scroll");
             if (selectedTab == TAB_LOGS)
                 logs.page = ReleaseLogs.Page.valueOf(state.getString("logs_page", "HOME"));
             if (selectedTab == TAB_SETTINGS) {
+                String savedPage = state.getString("settings_page", ReleaseSettings.Page.HOME.name());
+                // Older two-page forwarding builds may have been stopped on their channel detail.
                 settings.page = ReleaseSettings.Page.valueOf(
-                        state.getString("settings_page", ReleaseSettings.Page.HOME.name()));
+                        "FORWARDING_CHANNEL".equals(savedPage) ? ReleaseSettings.Page.FORWARDING.name()
+                                : "UPDATES".equals(savedPage) ? ReleaseSettings.Page.HOME.name() : savedPage);
+                if (settings.page == ReleaseSettings.Page.HOME)
+                    settings.restoreUpdateUi(state.getInt("update_ui", 0));
                 returnToStatusRegion = settings.page == ReleaseSettings.Page.ADVANCED
                         && state.getBoolean("return_to_status_region", false);
                 if (returnToStatusRegion) statusRegionScroll = state.getInt("status_region_scroll");
             }
         }
         if (Build.VERSION.SDK_INT >= 33) {
-            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
-                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> {
-                        if (!closeLogPage() && !closeSettingsPage() && !closeClientDetails()) finish();
-                    });
+            // Let AndroidX coordinate framework predictive back, page handlers and search.
+            getOnBackPressedDispatcher().addCallback(this,new androidx.activity.OnBackPressedCallback(true){
+                @Override public void handleOnBackPressed(){
+                    if (appearanceStyleSwitch) return;
+                    styleMotion.cancel();
+                    if(!closeLogPage() && !closeSettingsPage() && !closeClientDetails())finish();
+                }
+            });
         }
         buildShell();
         wallpaper.load();
@@ -177,6 +179,12 @@ public final class ReleaseActivity extends Activity {
         ReleaseServiceController.start(this);
         requestNotificationPermission();
         render();
+        if (state != null && selectedTab == TAB_SETTINGS && settings.page == ReleaseSettings.Page.APPEARANCE
+                && ReleaseUi.motionEnabled(this)) {
+            styleMotion.present(appearanceFrame,
+                    AppearanceStyleMotion.take(state.getLong("appearance_snapshot_token"), renderedStyle));
+        }
+        if(state!=null && ReleaseAppearance.style(this)==ReleaseAppearance.Style.CLASSIC && !composeHeader.isSubpage())restoreScroll(primaryTabScroll[selectedTab]);
     }
 
     private void configureBars() {
@@ -213,6 +221,26 @@ public final class ReleaseActivity extends Activity {
         recreate();
     }
 
+    private void recreateForStyle() {
+        appearanceStyleSwitch = true;
+        styleMotion.capture(getWindow(), appearanceFrame, snapshot -> {
+            if (!appearanceRecreatePending || !appearanceStyleSwitch || appearanceRecreating
+                    || isFinishing() || isDestroyed()) return;
+            appearanceRecreatePending = false;
+            appearanceRecreating = true;
+            if (snapshot != null && ReleaseUi.motionEnabled(this)
+                    && selectedTab == TAB_SETTINGS && settings.page == ReleaseSettings.Page.APPEARANCE
+                    && renderedStyle != ReleaseAppearance.style(this)) {
+                appearanceSnapshotToken = AppearanceStyleMotion.stage(snapshot, ReleaseAppearance.style(this));
+                // Same-Activity recreation restores navigation from the Bundle; the old pixels
+                // cover the new content from its first frame. No separate window animation.
+                recreate();
+            } else {
+                recreateWithFade();
+            }
+        });
+    }
+
     private long appearanceRecreateDelay() {
         float scale = 1f;
         try {
@@ -223,50 +251,66 @@ public final class ReleaseActivity extends Activity {
                 (ReleaseUi.SEGMENT_DURATION_MS + 24L) * Math.max(1f, scale)));
     }
 
+    private ConsoleHeader composeHeader;
     private void createHeader() {
         header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(ui.dp(22), ui.dp(18), ui.dp(16), ui.dp(10));
-        var back = new ImageView(this);
-        var backIcon = getDrawable(R.drawable.ic_arrow_back).mutate();
-        backIcon.setTint(ui.INK);
-        back.setImageDrawable(backIcon);
-        back.setScaleType(ImageView.ScaleType.CENTER);
-        back.setContentDescription("返回");
-        back.setOnClickListener(view -> {
+        composeHeader = new ConsoleHeader(this, () -> {
             if (!closeClientDetails() && !closeLogPage()) closeSettingsPage();
-        });
-        back.setVisibility(View.GONE);
-        header.addView(back, new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)));
-        settingsBack = back;
-        var brand = new LinearLayout(this);
-        brand.setOrientation(LinearLayout.VERTICAL);
-        pageTitle = ui.text("OPush 控制台", 30, ui.INK, ui.bold);
-        pageTitle.setLetterSpacing(-.035f);
-        brand.addView(pageTitle);
-        connectionLine = new LinearLayout(this);
-        connectionLine.setOrientation(LinearLayout.HORIZONTAL);
-        connectionLine.setGravity(Gravity.CENTER_VERTICAL);
-        headerDot = ui.text("●", 8, ui.FAINT, ui.regular);
-        connectionLine.addView(headerDot);
-        connectionLine.addView(ui.gap(12));
-        headerStatus = ui.label("");
-        connectionLine.addView(headerStatus);
-        var connectionParams = ui.matchWrap();
-        connectionParams.topMargin = ui.dp(7);
-        brand.addView(connectionLine, connectionParams);
-        var brandParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
-        brandParams.setMarginStart(ui.dp(10));
-        header.addView(brand, brandParams);
-        if (selectedTab == TAB_LOGS) logs.header(header, brand);
-        root.addView(header, 0, ui.matchWrap());
+        }, logs::showMenu, logs::startComposeSearch, logs::searchFromHeader);
+        header.addView(composeHeader.getView(),ui.matchWrap());
+        root.addView(header,0,ui.matchWrap());
+    }
+    boolean dismissConsoleSearch() { return composeHeader!=null && composeHeader.closeSearch(); }
+
+    private ColorOsSettingsSurface colorOsSurface;
+    private boolean usesFullColorOsSettings() {
+        return ReleaseAppearance.style(this)==ReleaseAppearance.Style.COUI && (selectedTab==TAB_STATUS || selectedTab==TAB_APPS || selectedTab==TAB_LOGS ||
+            selectedTab==TAB_SETTINGS && switch(settings.page){case HOME,APPEARANCE,SERVICE,DEVICE,LIBRARY,ABOUT,FORWARDING,ADVANCED,ICONS->true;default->false;});
+    }
+    private boolean renderColorOsSurface(ReleaseDashboardState state) {
+        if(!usesFullColorOsSettings() || state==null) {
+            if(colorOsSurface!=null) {
+                var parent=colorOsSurface.getView().getParent();
+                if(parent instanceof ViewGroup g)g.removeView(colorOsSurface.getView());
+                colorOsSurface=null;root.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);root.setVisibility(View.VISIBLE);
+            }
+            return false;
+        }
+        ReleaseDashboardState.Client selected=null;
+        if(selectedTab==TAB_APPS && selectedClientScope!=null){
+            for(var c:state.clients)if(selectedClientScope.equals(c.scopeId())){selected=c;break;}
+            if(selected==null){selectedClientScope=null;detailClient=null;composeDetail=null;}
+        }
+        var display=selectedTab==TAB_LOGS?switch(logs.page){case HOME->ColorOsSettingsSurface.Display.LOGS;case RAW->ColorOsSettingsSurface.Display.LOG_RAW;case SETTINGS->ColorOsSettingsSurface.Display.LOG_OPTIONS;}:selectedTab==TAB_APPS?(selected==null?ColorOsSettingsSurface.Display.APPS:ColorOsSettingsSurface.Display.APP_DETAIL):selectedTab==TAB_STATUS?ColorOsSettingsSurface.Display.STATUS:switch(settings.page){case ADVANCED->ColorOsSettingsSurface.Display.ADVANCED;case ICONS->ColorOsSettingsSurface.Display.ICONS;case FORWARDING->ColorOsSettingsSurface.Display.FORWARD;case HOME->ColorOsSettingsSurface.Display.HOME;case APPEARANCE->ColorOsSettingsSurface.Display.APPEARANCE;default->ColorOsSettingsSurface.Display.FORM;};
+        if(colorOsSurface==null){
+            colorOsSurface=settings.createColorOs(display,this::switchTab,this::onBackPressed,wallpaper);
+            ((FrameLayout)root.getParent()).addView(colorOsSurface.getView(),new FrameLayout.LayoutParams(-1,-1));
+            root.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            root.setVisibility(View.INVISIBLE);
+        }
+        if(selectedTab==TAB_LOGS)logs.bindColorOs(state,colorOsSurface);
+        if(display==ColorOsSettingsSurface.Display.APP_DETAIL){
+            if(composeDetail==null || detailClient==null || !selected.scopeId().equals(detailClient.scopeId()))
+                composeDetail=createDetailPresenter(selected);
+            else {detailClient=selected;composeDetail.update(selected,applicationName(selected),zygisk.rowState(this,selected.app(),this::render));}
+            colorOsSurface.bindDetail(selected.scopeId(),composeDetail);
+        }
+        if(display==ColorOsSettingsSurface.Display.APPS){
+            if(composeApps==null) composeApps=createAppsPresenter(state); else composeApps.update(state);
+            colorOsSurface.bindApps(composeApps);
+        }
+        colorOsSurface.updateConnection(state);
+        if(display==ColorOsSettingsSurface.Display.STATUS) colorOsSurface.showStatus(state,setupDescription(state),statusActions());
+        colorOsSurface.statusOrigin(returnToStatusRegion);
+        settings.bindColorOs(colorOsSurface,display,state,wallpaper);
+        return true;
     }
 
     private void buildShell() {
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         var windowFrame = new FrameLayout(this);
+        appearanceFrame = windowFrame;
         windowFrame.setBackgroundColor(ui.GROUND_SOFT);
         windowFrame.addView(root, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -285,15 +329,23 @@ public final class ReleaseActivity extends Activity {
         navWrap.setGravity(Gravity.CENTER);
         navWrap.setBackgroundColor(Color.TRANSPARENT);
         navWrap.setElevation(ui.dp(12));
-        navigation = ui.horizontal();
-        navigation.setOrientation(LinearLayout.HORIZONTAL);
-        navigation.setPadding(ui.dp(6), ui.dp(6), ui.dp(6), ui.dp(6));
-        navigation.setGravity(Gravity.CENTER_VERTICAL);
-        navigation.setBackground(ui.round(getColor(R.color.opush_navigation), ui.dp(30),
-                getColor(R.color.opush_navigation_edge), ui.dp(1)));
-        navigation.setElevation(ui.dp(5));
-        navWrap.addView(navigation, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ui.dp(60)));
+        composeNav = new ConsoleNav(this,selectedTab,this::switchTab);
+        boolean colorOs = ReleaseAppearance.style(this) == ReleaseAppearance.Style.COUI;
+        if (colorOs) navWrap.setPadding(0,0,0,0);
+        else {
+            // Classic View dock used exactly this rounded background and native 5dp
+            // elevation. The host's RenderNode may draw shadow into the wrapper's
+            // existing padding; the Compose layer must not draw a second clipped shadow.
+            var dock = composeNav.getView();
+            dock.setBackground(ui.round(getColor(R.color.opush_navigation), ui.dp(30),
+                    getColor(R.color.opush_navigation_edge), ui.dp(1)));
+            dock.setElevation(ui.dp(5));
+            dock.setClipToOutline(true);
+            navWrap.setClipChildren(false);
+            navWrap.setClipToPadding(false);
+        }
+        navWrap.addView(composeNav.getView(),new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, colorOs ? ViewGroup.LayoutParams.WRAP_CONTENT : ui.dp(60)));
         var navParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM);
@@ -305,8 +357,15 @@ public final class ReleaseActivity extends Activity {
                 this::render);
     }
 
+    private static final class PageScrollView extends ScrollView {
+        boolean interactive=true;
+        PageScrollView(android.content.Context context){super(context);}
+        @Override public boolean dispatchTouchEvent(android.view.MotionEvent event){
+            return interactive && super.dispatchTouchEvent(event);
+        }
+    }
     private void createPage() {
-        scroll = new ScrollView(this);
+        scroll = new PageScrollView(this);
         scroll.setFillViewport(true);
         scroll.setClipToPadding(false);
         scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
@@ -337,6 +396,7 @@ public final class ReleaseActivity extends Activity {
     }
 
     @Override public boolean dispatchTouchEvent(android.view.MotionEvent event) {
+        if (appearanceStyleSwitch || styleMotion.isPresenting()) return true;
         int action = event.getActionMasked();
         if (action == android.view.MotionEvent.ACTION_DOWN)
             settingsTouchActive = selectedTab == TAB_SETTINGS || selectedTab == TAB_STATUS;
@@ -371,9 +431,14 @@ public final class ReleaseActivity extends Activity {
     }
 
     private void render(boolean navigating) {
-        if (ui == null || content == null) return;
+        if (ui == null || content == null || appearanceStyleSwitch) return;
         if (!navigating && settingsTouchActive) {
             refreshDeferredByTouch = true;
+            return;
+        }
+        if (!navigating && colorOsSurface!=null && colorOsSurface.isInMotion()){
+            handler.removeCallbacks(refreshAfterControlAnimation);
+            handler.postDelayed(refreshAfterControlAnimation,32);
             return;
         }
         if (outgoingPage != null) {
@@ -389,13 +454,9 @@ public final class ReleaseActivity extends Activity {
             }
         }
         ReleaseDashboardState dashboard = lastDashboard;
+        if(renderColorOsSurface(dashboard)) return;
         renderNavigation();
         updateHeader(dashboard);
-        if (appsListAnimating && selectedTab == TAB_APPS) {
-            handler.removeCallbacks(refreshAfterControlAnimation);
-            handler.postDelayed(refreshAfterControlAnimation, 32);
-            return;
-        }
         if (!navigating && hasAnimatingSwitch(content)) {
             handler.removeCallbacks(refreshAfterControlAnimation);
             handler.postDelayed(refreshAfterControlAnimation, 32);
@@ -407,16 +468,31 @@ public final class ReleaseActivity extends Activity {
         }
         if (!navigating && selectedTab == TAB_SETTINGS && dashboard != null
                 && (settings.refreshHome(dashboard, content)
+                || settings.refreshForm(dashboard, content)
+                || settings.page == ReleaseSettings.Page.APPEARANCE && wallpaper.refreshCard(content)
                 || settings.refreshRegion(dashboard, content)
-                || settings.refreshIcons(dashboard, content))) return;
-        int position = scroll.getScrollY();
-        if (!navigating && selectedTab == TAB_APPS && selectedClientScope == null
-                && dashboard != null && appSearch != null && appSearch.getParent() == content.getChildAt(0)) {
-            if (dashboard.clients.equals(displayedClients)) return;
-            content.removeViews(1, content.getChildCount() - 1);
-        } else {
-            content.removeAllViews();
+                || settings.refreshIcons(dashboard, content)
+                || settings.refreshForwarding(content))) return;
+        if (!navigating && selectedTab == TAB_APPS && selectedClientScope != null && dashboard != null
+                && composeDetail != null && composeDetail.getView().getParent() == content) {
+            for (var candidate : dashboard.clients) if (selectedClientScope.equals(candidate.scopeId())) {
+                detailClient=candidate;
+                composeDetail.update(candidate,applicationName(candidate),zygisk.rowState(this,candidate.app(),this::render));
+                return;
+            }
         }
+        if (!navigating && selectedTab == TAB_APPS && selectedClientScope == null && dashboard != null
+                && composeApps != null && composeApps.getView().getParent() == content) {
+            composeApps.update(dashboard);
+            return;
+        }
+        if (!navigating && selectedTab == TAB_STATUS && dashboard != null && composeStatus != null
+                && composeStatus.getView().getParent() == content) {
+            composeStatus.update(dashboard, setupDescription(dashboard));
+            return;
+        }
+        int position = scroll.getScrollY();
+        content.removeAllViews();
         if (dashboard == null) {
             content.addView(ui.cardWithMessage("状态读取失败",
                     "持久状态当前不可读。已保留现有登记和连接数据，请刷新或查看运行日志。"));
@@ -450,75 +526,29 @@ public final class ReleaseActivity extends Activity {
                 : !state.deviceEnrolled ? ui.FAINT
                 : state.sessionOnline ? ui.POSITIVE
                 : state.serviceEnabled ? ui.WARNING : ui.FAINT;
-        headerDot.setTextColor(statusColor);
-        if (navigationStatusGlyph != null) navigationStatusGlyph.setTextColor(statusColor);
-        if (selectedTab == TAB_STATUS) {
-            var title = new SpannableString("OPush 控制台");
-            title.setSpan(new ForegroundColorSpan(statusColor), 0, 1,
-                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            pageTitle.setText(title);
-        }
+        if (composeNav != null) composeNav.status(statusColor);
         String headline = selectedTab == TAB_STATUS ? getPackageName() + " · " + BuildConfig.VERSION_NAME
                 : state == null ? "状态读取失败" : state.connectionHeadline();
-        if (headerStatus.length() == 0) headerStatus.setText(headline);
-        else setHeaderLine(headerStatus, headline);
+        composeHeader.setStatus(headline,statusColor);
     }
 
     private void renderNavigation() {
         String[] glyphs = {"◉", "▦", "≡", "⚙"};
         String[] labels = {"状态", "应用", "日志", "设置"};
-        String[] titles = {"OPush 控制台", "应用", "日志", "设置"};
+        String[] titles = {"OPush", "应用", "日志", "设置"};
         boolean settingsTab = selectedTab == TAB_SETTINGS;
         boolean logDetail = selectedTab == TAB_LOGS && logs.page != ReleaseLogs.Page.HOME;
         boolean clientDetail = selectedTab == TAB_APPS && selectedClientScope != null;
         boolean subpage = clientDetail || logDetail || settingsTab && settings.page != ReleaseSettings.Page.HOME;
-        settingsBack.setVisibility(subpage ? View.VISIBLE : View.GONE);
-        connectionLine.setVisibility(subpage ? View.GONE : View.VISIBLE);
         animateChromeVisibility(navigationContainer, !subpage, 14);
         if (settingsTab || selectedTab == TAB_APPS)
             content.setPadding(ui.dp(20), ui.dp(16), ui.dp(20), ui.dp(subpage ? 20 : 88));
         String title = clientDetail ? "应用详情"
                 : logDetail ? (logs.page == ReleaseLogs.Page.RAW ? "原始日志" : "日志记录设置")
                 : settingsTab ? settings.page.title : titles[selectedTab];
-        if (!title.contentEquals(pageTitle.getText())) {
-            pageTitle.setText(title);
-        }
-        if (navigationTab == selectedTab) return;
-        if (navigationTab != -1) {
-            android.transition.TransitionManager.beginDelayedTransition(navigation,
-                    new android.transition.ChangeBounds()
-                            .setDuration(ReleaseUi.MOTION_NAVIGATION_MS)
-                            .setInterpolator(ReleaseUi.STANDARD_EASING));
-        }
+        composeHeader.setPage(title,subpage,selectedTab==TAB_LOGS && !logDetail,selectedTab==TAB_STATUS);
         navigationTab = selectedTab;
-        navigation.removeAllViews();
-        for (int i = 0; i < labels.length; i++) {
-            final int tab = i;
-            var item = ui.horizontal();
-            item.setTransitionName(i == selectedTab ? "navigation-selection" : "navigation-item-" + i);
-            item.setGravity(Gravity.CENTER);
-            item.setPadding(ui.dp(10), 0, ui.dp(10), 0);
-            item.setMinimumWidth(0);
-            item.setBackground(ui.round(i == selectedTab ? ui.INK : Color.TRANSPARENT,
-                    ui.dp(23), Color.TRANSPARENT, 0));
-            var icon = ui.text(glyphs[i], 17, i == selectedTab ? ui.SURFACE : ui.MUTED,
-                    i == selectedTab ? ui.medium : ui.regular);
-            if (i == TAB_STATUS) navigationStatusGlyph = icon;
-            icon.setGravity(Gravity.CENTER);
-            item.addView(icon);
-            if (i == selectedTab) {
-                item.addView(ui.gap(6));
-                var label = ui.text(labels[i], 12, ui.SURFACE, ui.medium);
-                label.setGravity(Gravity.CENTER);
-                item.addView(label);
-            }
-            item.setContentDescription(labels[i] + (i == selectedTab ? "，当前页" : ""));
-            item.setOnClickListener(view -> {
-                if (tab != selectedTab) view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
-                switchTab(tab);
-            });
-            navigation.addView(item, new LinearLayout.LayoutParams(0, ui.dp(48), i == selectedTab ? 1.5f : 1f));
-        }
+        composeNav.select(selectedTab);
     }
 
     private void animateChromeVisibility(View view, boolean visible, float offsetDp) {
@@ -565,32 +595,36 @@ public final class ReleaseActivity extends Activity {
 
     private void switchTab(int tab) {
         if (selectedTab == tab) return;
+        int previousTab=selectedTab;
+        boolean classicRoot=ReleaseAppearance.style(this)==ReleaseAppearance.Style.CLASSIC && !composeHeader.isSubpage();
+        if(classicRoot && scroll.isLaidOut())primaryTabScroll[previousTab]=scroll.getScrollY();
         returnToStatusRegion = false;
         statusRegionScroll = 0;
+        settings.leaveForwardingPage();
+        settings.leaveUpdatePage();
         if (selectedTab == TAB_LOGS) {
             logs.detach();
             logs.page = ReleaseLogs.Page.HOME;
         }
         int direction = tab < selectedTab ? -1 : 1;
         if (selectedTab == TAB_APPS) {
+            composeApps=null;
             dismissAppSearch();
             appQuery = "";
         }
-        if (appsListHost != null) android.transition.TransitionManager.endTransitions(appsListHost);
-        appsListAnimating = false;
-        appsFilterHost = null;
-        appsListHost = null;
-        filterChips.clear();
-        providerChips.clear();
         selectedClientScope = null;
         settings.discardRegionPicker();
         settings.page = ReleaseSettings.Page.HOME;
         selectedTab = tab;
         getPreferences(MODE_PRIVATE).edit().putInt(SELECTED_TAB, tab).apply();
-        replacePage(direction, 0, true);
+        if(classicRoot && ReleaseUi.motionEnabled(this))replaceClassicPrimary(previousTab,direction);
+        else replacePage(direction,ReleaseAppearance.style(this)==ReleaseAppearance.Style.CLASSIC?primaryTabScroll[tab]:0,true);
     }
 
+    // Only the presentation shell owns this timeline. Polling refresh is deferred until it settles.
+    private android.animation.ValueAnimator classicPageClock;
     private void finishPageMotion() {
+        if(!classicTabVisuals.isEmpty()){ finishClassicPrimary();return; }
         ScrollView previous = outgoingPage;
         if (previous == null) return;
         LinearLayout previousHeader = outgoingHeader;
@@ -598,6 +632,10 @@ public final class ReleaseActivity extends Activity {
         // Clear ownership first: cancelling an older animator cannot finish a
         // later transition or leave its incoming scroll at a translated position.
         outgoingPage = null;
+        if(classicPageClock!=null){
+            var clock=classicPageClock;classicPageClock=null;
+            clock.removeAllListeners();clock.removeAllUpdateListeners();clock.cancel();
+        }
         outgoingHeader = null;
         outgoingOverlay = null;
         if (previousHeader != null) {
@@ -615,6 +653,96 @@ public final class ReleaseActivity extends Activity {
         scroll.setAlpha(1f);
     }
 
+    /** Primary tabs share one clock. Interrupted layers retain their actual opacity and offset. */
+    private static final class ClassicTabVisual {
+        final int tab; final ScrollView page; final LinearLayout title;
+        final float alpha, x;
+        ClassicTabVisual(int tab,ScrollView page,LinearLayout title){
+            this.tab=tab;this.page=page;this.title=title;
+            alpha=page.getAlpha();x=page.getTranslationX();
+        }
+        void frame(float p,float delta){
+            page.setAlpha(alpha*(1f-p));title.setAlpha(alpha*(1f-p));
+            page.setTranslationX(x+delta*p);title.setTranslationX(x+delta*p);
+        }
+    }
+    private void stopClassicClock(){
+        if(classicPageClock!=null){
+            var clock=classicPageClock;classicPageClock=null;
+            clock.removeAllListeners();clock.removeAllUpdateListeners();clock.cancel();
+        }
+    }
+    private void removeClassicVisual(ClassicTabVisual visual){
+        body.removeView(visual.page);
+        root.getOverlay().remove(visual.title);
+    }
+    private void finishClassicPrimary(){
+        classicTabGeneration++;
+        stopClassicClock();
+        for(var visual:classicTabVisuals)removeClassicVisual(visual);
+        classicTabVisuals.clear();
+        outgoingPage=null;outgoingHeader=null;outgoingOverlay=null;
+        scroll.setAlpha(1f);scroll.setTranslationX(0f);
+        header.setAlpha(1f);header.setTranslationX(0f);
+    }
+    private void replaceClassicPrimary(int previousTab,int direction){
+        if(classicTabVisuals.isEmpty())finishPageMotion();
+        else stopClassicClock();
+        final int generation=++classicTabGeneration;
+        handler.removeCallbacks(refreshAfterControlAnimation);
+        // Retarget all old visual layers without resetting either page or title.
+        var old=new ClassicTabVisual(previousTab,scroll,header);
+        classicTabVisuals.add(old);
+        if(old.page instanceof PageScrollView pane)pane.interactive=false;
+        old.page.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        old.title.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        root.getOverlay().add(old.title);
+        // The body stays below the dock. Overlay only the detached title, as in secondary motion.
+        float startAlpha=0f,startX=direction*ui.dp(ReleaseUi.MOTION_TAB_OFFSET_DP);
+        ClassicTabVisual reincarnated=null;
+        for(var visual:classicTabVisuals)if(visual.tab==selectedTab && visual!=old){
+            startAlpha=visual.page.getAlpha();startX=visual.page.getTranslationX();reincarnated=visual;break;
+        }
+        // The returning route replacing its retained copy uses the exact same geometry.
+        // No frame can draw between this removal and installation of the new route.
+        if(reincarnated!=null){removeClassicVisual(reincarnated);classicTabVisuals.remove(reincarnated);}
+        // Re-sample remaining layers after an interruption; snapshots are View properties, not bitmaps.
+        for(int i=0;i<classicTabVisuals.size();i++){
+            var visual=classicTabVisuals.get(i);
+            classicTabVisuals.set(i,new ClassicTabVisual(visual.tab,visual.page,visual.title));
+        }
+        createHeader();createPage();
+        final ScrollView incoming=scroll; final LinearLayout title=header;
+        body.addView(incoming,Math.max(0,body.indexOfChild(navigationContainer)),new FrameLayout.LayoutParams(-1,-1));
+        outgoingPage=null;
+        render(true);
+        restoreScroll(primaryTabScroll[selectedTab]);
+        outgoingPage=old.page;
+        final float initialAlpha=startAlpha, initialX=startX;
+        incoming.setAlpha(initialAlpha);title.setAlpha(initialAlpha);
+        incoming.setTranslationX(initialX);title.setTranslationX(initialX);
+        Runnable start=()->{
+            if(generation!=classicTabGeneration || incoming!=scroll)return;
+            var clock=android.animation.ValueAnimator.ofFloat(0f,1f);
+            classicPageClock=clock;
+            clock.setDuration(ReleaseUi.MOTION_NAVIGATION_MS);
+            clock.setInterpolator(ReleaseUi.STANDARD_EASING);
+            clock.addUpdateListener(animation->{
+                float p=(Float)animation.getAnimatedValue();
+                for(var visual:classicTabVisuals)visual.frame(p,-direction*ui.dp(ReleaseUi.MOTION_TAB_OFFSET_DP));
+                float a=initialAlpha+(1f-initialAlpha)*p,x=initialX*(1f-p);
+                incoming.setAlpha(a);title.setAlpha(a);
+                incoming.setTranslationX(x);title.setTranslationX(x);
+            });
+            clock.addListener(new android.animation.AnimatorListenerAdapter(){
+                @Override public void onAnimationEnd(android.animation.Animator animation){
+                    if(classicPageClock==clock && generation==classicTabGeneration)finishClassicPrimary();
+                }
+            });
+            clock.start();
+        };
+        androidx.core.view.OneShotPreDrawListener.add(incoming,start);
+    }
     private void setHeaderLine(TextView view, CharSequence value) {
         if (view == null) return;
         CharSequence pending = headerLineTargets.get(view);
@@ -650,20 +778,26 @@ public final class ReleaseActivity extends Activity {
     }
 
     private void replacePage(int direction, int finalScroll, boolean tabChange) {
+        // A full Compose route already owns its header, body, insets, scroll and transition.
+        // Do not inflate or animate an invisible second pair of View hierarchies underneath it.
+        if(colorOsSurface!=null && usesFullColorOsSettings()){
+            handler.removeCallbacks(refreshAfterControlAnimation);
+            render(true);
+            return;
+        }
         float start = outgoingHeader != null && outgoingOverlay != null && !tabChange
                 && direction * scroll.getTranslationX() < 0 ? scroll.getTranslationX() : 0f;
         finishPageMotion();
         handler.removeCallbacks(refreshAfterControlAnimation);
         ScrollView outgoing = scroll;
         outgoing.animate().cancel();
-        boolean animate = ReleaseUi.motionEnabled(this);
+        boolean animate = ReleaseUi.motionEnabled(this) && colorOsSurface==null && !usesFullColorOsSettings();
         boolean subpage = selectedTab == TAB_SETTINGS && settings.page != ReleaseSettings.Page.HOME
                 || selectedTab == TAB_APPS && selectedClientScope != null
                 || selectedTab == TAB_LOGS && logs.page != ReleaseLogs.Page.HOME;
-        boolean slideSettings = subpage || settingsBack.getVisibility() == View.VISIBLE;
+        boolean slideSettings = subpage || composeHeader.isSubpage();
         if (slideSettings || tabChange) {
             LinearLayout previous = header;
-            CharSequence status = headerStatus.getText();
             if (animate) {
                 outgoingHeader = previous;
                 root.getOverlay().add(previous);
@@ -671,7 +805,6 @@ public final class ReleaseActivity extends Activity {
                 root.removeView(previous);
             }
             createHeader();
-            if (!tabChange) headerStatus.setText(status);
         }
         createPage();
         body.addView(scroll, body.indexOfChild(outgoing) + 1, new FrameLayout.LayoutParams(
@@ -692,153 +825,75 @@ public final class ReleaseActivity extends Activity {
         Runnable finish = () -> {
             if (scroll == incoming && outgoingPage == outgoing) finishPageMotion();
         };
-        if (slideSettings) {
-            int distance = direction * root.getWidth();
-            outgoing.setAlpha(1f);
-            slideSettingsView(outgoingHeader, start, -distance);
-            slideSettingsView(outgoing, start, -distance);
-            slideSettingsView(header, distance + start, 0);
-            slideSettingsView(scroll, distance + start, 0).withEndAction(finish);
-            return;
-        }
-        int offset = direction * ui.dp(ReleaseUi.MOTION_PAGE_OFFSET_DP);
-        if (tabChange) fadePage(outgoingHeader, header, offset);
-        fadePage(outgoing, scroll, offset).withEndAction(finish);
+        final boolean slide=slideSettings;
+        final int full=direction*root.getWidth(), offset=direction*ui.dp(ReleaseUi.MOTION_PAGE_OFFSET_DP);
+        final View oldHeader=outgoingHeader, newHeader=header;
+        android.animation.ValueAnimator clock=android.animation.ValueAnimator.ofFloat(0,1);
+        classicPageClock=clock;
+        float remaining=slide && full!=0 ? Math.min(1f,Math.abs((full+start)/(float)full)):1f;
+        clock.setDuration(Math.max(1,Math.round(ReleaseUi.MOTION_PAGE_MS*remaining)));
+        clock.setInterpolator(slide?SETTINGS_EASING:ReleaseUi.STANDARD_EASING);
+        java.util.function.Consumer<Float> frame=t->{
+            float p=t.floatValue();
+            if(slide){
+                // Reverse from the interrupted old locations; never reset the visible pages to their origins.
+                float oldX=start+(-full-start)*p, newX=(full+start)*(1f-p);
+                outgoing.setTranslationX(oldX);incoming.setTranslationX(newX);
+                if(oldHeader!=null){oldHeader.setTranslationX(oldX);newHeader.setTranslationX(newX);}
+            }else{
+                outgoing.setTranslationX(-offset*p);outgoing.setAlpha(1f-p);
+                incoming.setTranslationX(offset*(1f-p));incoming.setAlpha(p);
+                if(oldHeader!=null){
+                    oldHeader.setTranslationX(-offset*p);oldHeader.setAlpha(1f-p);
+                    newHeader.setTranslationX(offset*(1f-p));newHeader.setAlpha(p);
+                }
+            }
+        };
+        frame.accept(0f);
+        clock.addUpdateListener(a->frame.accept((Float)a.getAnimatedValue()));
+        clock.addListener(new android.animation.AnimatorListenerAdapter(){
+            @Override public void onAnimationEnd(android.animation.Animator a){
+                if(classicPageClock==clock)finish.run();
+            }
+        });
+        clock.start();
     }
 
-    private android.view.ViewPropertyAnimator fadePage(View previous, View next, int offset) {
-        previous.animate().translationX(-offset).alpha(0f)
-                .setDuration(ReleaseUi.MOTION_PAGE_OUT_MS)
-                .setInterpolator(ReleaseUi.STANDARD_EASING);
-        next.setTranslationX(offset);
-        next.setAlpha(0f);
-        return next.animate().translationX(0f).alpha(1f)
-                .setDuration(ReleaseUi.MOTION_PAGE_MS)
-                .setInterpolator(ReleaseUi.STANDARD_EASING);
-    }
+    private ConsoleStatus composeStatus;
+    private ConsoleApps composeApps;
+    private ConsoleAppDetail composeDetail;
+    private ReleaseDashboardState.Client detailClient;
 
-    private android.view.ViewPropertyAnimator slideSettingsView(View view, float from, float to) {
-        view.setTranslationX(from);
-        return view.animate().translationX(to)
-                .setDuration(ReleaseUi.MOTION_PAGE_MS)
-                .setInterpolator(SETTINGS_EASING);
+    private StatusActions sharedStatusActions;
+    private StatusActions statusActions() {
+        if(sharedStatusActions==null) sharedStatusActions=new StatusActions(
+() -> {
+                    ReleaseServiceController.restart(this);
+                    toast("正在重启推送服务");
+                    render();
+                }, this::requestMessageQueueReset,
+                () -> {
+                    selectedProvider = null;
+                    selectedFilter = ReleaseDashboardState.ClientFilter.REGISTERED;
+                    getPreferences(MODE_PRIVATE).edit().putString(SELECTED_FILTER, selectedFilter.name())
+                            .remove(SELECTED_PROVIDER).apply();
+                    switchTab(TAB_APPS);
+                }, () -> {
+                    if (selectedTab == TAB_STATUS) openStatusRegionSettings();
+                }, () -> {
+                    ServiceEventLog.record(this, "UI_SETUP_REQUESTED");
+                    ReleaseSetup.configure(this);
+                    toast("已开始配置，请保持应用打开");
+                    render();
+                });
+        return sharedStatusActions;
     }
 
     private void renderStatus(ReleaseDashboardState state) {
-        var overview = ui.card();
-        ui.applyCardTier(overview, 3);
-        var copy = ui.vertical();
-        String headlineText = state.connectionHeadline();
-        if (statusHeadline == null) {
-            statusHeadline = ui.text(headlineText, 42, ui.INK, ui.bold);
-            statusHeadline.setLetterSpacing(-.045f);
-        } else {
-            setHeaderLine(statusHeadline, headlineText);
-        }
-        statusHeadline.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP,
-                headlineText.length() > 4 ? 34 : 42);
-        if (statusHeadline.getParent() instanceof ViewGroup oldParent)
-            oldParent.removeView(statusHeadline);
-        copy.addView(statusHeadline);
-        String descriptionText = state.sessionDescription();
-        if (statusDescription == null) {
-            statusDescription = ui.body(descriptionText, 13, 0);
-        } else {
-            TiqianTextKt.updateBody(statusDescription, descriptionText);
-        }
-        if (statusDescription.getParent() instanceof ViewGroup oldParent)
-            oldParent.removeView(statusDescription);
-        if (!descriptionText.isEmpty()) {
-            copy.addView(ui.gap(7));
-            copy.addView(statusDescription);
-        }
-        overview.addView(copy, ui.matchWrap());
-        if (!state.deviceEnrolled || state.messageBlocked) {
-            overview.addView(ui.gap(12));
-            overview.addView(ui.badge(!state.deviceEnrolled ? "未注册" : "需重置",
-                    ui.WARNING_SOFT, ui.WARNING));
-        }
-        overview.addView(ui.gap(20));
-        if (state.messageBlocked) {
-            var resetQueue = ui.button("重置消息队列", false);
-            resetQueue.setEnabled(state.serviceEnabled);
-            resetQueue.setOnClickListener(view -> requestMessageQueueReset());
-            overview.addView(resetQueue, ui.matchWrap());
-            overview.addView(ui.gap(8));
-        }
-        var restart = ui.button("重启服务", false);
-        restart.setEnabled(state.serviceEnabled);
-        restart.setOnClickListener(view -> {
-            ReleaseServiceController.restart(this);
-            toast("正在重启推送服务");
-            render();
-        });
-        overview.addView(restart, ui.matchWrap());
-        content.addView(overview, ui.matchWrap());
-        content.addView(ui.gap(12));
-
-        var metrics = ui.horizontal();
-        var registered = ui.metric("已注册/已接入",
-                state.registeredAppCount() + "/" + state.integratedAppCount(), "应用数");
-        registered.setClickable(true);
-        registered.setFocusable(true);
-        registered.setContentDescription("已注册/已接入 "
-                + state.registeredAppCount() + "/" + state.integratedAppCount() + "，查看应用");
-        registered.setOnClickListener(view -> {
-            selectedProvider = null;
-            selectedFilter = ReleaseDashboardState.ClientFilter.REGISTERED;
-            getPreferences(MODE_PRIVATE).edit()
-                    .putString(SELECTED_FILTER, selectedFilter.name())
-                    .remove(SELECTED_PROVIDER)
-                    .apply();
-            switchTab(TAB_APPS);
-        });
-        metrics.addView(registered,
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        metrics.addView(ui.gap(7));
-        metrics.addView(ui.metric("近 24 小时通知", Integer.toString(state.recentNotifications), ""),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        content.addView(metrics, ui.matchWrap());
-        content.addView(ui.gap(12));
-
-        var regionRow = ui.horizontal();
-        var region = ui.metric("连接区域", state.region.flag + " " + state.region.code, "");
-        region.setFocusable(true);
-        region.setContentDescription("连接区域 " + state.region.code + "，打开高级设置");
-        region.setForeground(new android.graphics.drawable.RippleDrawable(
-                android.content.res.ColorStateList.valueOf(ui.RULE), null,
-                ui.round(android.graphics.Color.WHITE, ui.dp(20), 0, 0)));
-        region.setOnClickListener(view -> {
-            if (selectedTab != TAB_STATUS) return;
-            view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
-            openStatusRegionSettings();
-        });
-        regionRow.addView(region, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        regionRow.addView(ui.gap(7));
-        regionRow.addView(ui.durationMetric(state.connectionDuration()),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
-        content.addView(regionRow, ui.matchWrap());
-        content.addView(ui.gap(16));
-
-        if (!state.deviceEnrolled || !"SETUP_COMPLETE".equals(state.setupStatus)) {
-            var setup = ui.card();
-            setup.addView(ui.rowHeader("完成设备登记与连接", ui.body(setupDescription(state), 13, 0),
-                    ui.badge("需要操作", ui.WARNING_SOFT, ui.WARNING)));
-            setup.addView(ui.gap(14));
-            var configure = ui.button("完成设备登记并启用", true);
-            configure.setEnabled(!"ENROLLING_CN".equals(state.setupStatus)
-                    && !"VALIDATING".equals(state.setupStatus));
-            configure.setOnClickListener(view -> {
-                ServiceEventLog.record(this, "UI_SETUP_REQUESTED");
-                ReleaseSetup.configure(this);
-                toast("已开始配置，请保持应用打开");
-                render();
-            });
-            setup.addView(configure, ui.matchWrap());
-            content.addView(setup, ui.matchWrap());
-            content.addView(ui.gap(14));
-        }
+        var actions=statusActions();
+        composeStatus=new ConsoleStatus(this,state,setupDescription(state),actions.getRestart(),actions.getResetQueue(),
+            actions.getApps(),actions.getRegion(),actions.getConfigure());
+        content.addView(composeStatus.getView(), ui.matchWrap());
     }
 
     private String setupDescription(ReleaseDashboardState state) {
@@ -900,286 +955,32 @@ public final class ReleaseActivity extends Activity {
             selectedClientScope = null;
             renderNavigation();
         }
-        if (content.getChildCount() == 0) content.addView(appSearchBar(), ui.matchWrap());
-        content.addView(ui.gap(12));
-        appsFilterHost = buildAppsFilterHeader(state);
-        displayedClients = state.clients;
-        content.addView(appsFilterHost, ui.matchWrap());
-        content.addView(ui.gap(12));
-        appsListHost = ui.vertical();
-        var listParams = ui.matchWrap();
-        listParams.weight = 1f;
-        content.addView(appsListHost, listParams);
-        populateAppsList(state, false);
+        composeApps=createAppsPresenter(state);
+        content.addView(composeApps.getView(),ui.matchWrap());
     }
 
-    private void dismissAppSearch() {
-        displayedClients = null;
-        if (appSearch == null) return;
-        appSearch.clearFocus();
-        getSystemService(android.view.inputmethod.InputMethodManager.class)
-                .hideSoftInputFromWindow(appSearch.getWindowToken(), 0);
-        appSearch = null;
-    }
-
-    private LinearLayout appSearchBar() {
-        var bar = ui.horizontal();
-        bar.setBackground(ui.round(ui.ACTIVE, ui.dp(24), Color.TRANSPARENT, 0));
-        bar.setPaddingRelative(ui.dp(14), 0, 0, 0);
-        var icon = new ImageView(this);
-        icon.setImageResource(R.drawable.ic_log_search);
-        icon.setColorFilter(ui.MUTED);
-        bar.addView(icon, new LinearLayout.LayoutParams(ui.dp(19), ui.dp(19)));
-        var input = ReleaseDialog.input(this, ui, false);
-        appSearch = input;
-        input.setHint("应用名称或包名");
-        input.setHintTextColor(ui.MUTED);
-        input.setBackground(null);
-        input.setPadding(ui.dp(10), 0, ui.dp(10), 0);
-        input.setMinHeight(ui.dp(44));
-        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
-        input.setText(appQuery);
-        input.setSelection(appQuery.length());
-        bar.addView(input, ui.weight(1));
-        var clear = ui.text("×", 21, ui.MUTED, ui.regular);
-        clear.setGravity(Gravity.CENTER);
-        clear.setContentDescription("清空搜索");
-        clear.setVisibility(appQuery.isEmpty() ? View.GONE : View.VISIBLE);
-        clear.setOnClickListener(view -> input.setText(""));
-        bar.addView(clear, new LinearLayout.LayoutParams(ui.dp(44), ui.dp(44)));
-        input.addTextChangedListener(new android.text.TextWatcher() {
-            public void beforeTextChanged(CharSequence text, int start, int count, int after) { }
-            public void onTextChanged(CharSequence text, int start, int before, int count) { }
-            public void afterTextChanged(android.text.Editable text) {
-                if (appSearch != input) return;
-                appQuery = text.toString();
-                clear.setVisibility(appQuery.isEmpty() ? View.GONE : View.VISIBLE);
-                filterAppRows();
-            }
-        });
-        return bar;
-    }
-
-    private void addEmptyAppsMessage(boolean noClients) {
-        var message = ui.vertical();
-        message.setGravity(Gravity.CENTER);
-        var copy = ui.body(noClients
-                ? "未发现声明 OPPO / Heytap 推送接收入口的应用。"
-                : "没有匹配的应用", 13, 0);
-        TiqianTextKt.centerBody(copy);
-        message.addView(copy, ui.matchWrap());
-        message.setPadding(ui.dp(16), ui.dp(24), ui.dp(16), ui.dp(24));
-        var params = ui.matchWrap();
-        params.weight = 1f;
-        appsListHost.addView(message, params);
-    }
-
-    private void filterAppRows() {
-        if (appsListHost == null || appsListHost.getChildCount() != 2) return;
-        var rows = (ViewGroup) appsListHost.getChildAt(0);
-        String query = appQuery.trim().toLowerCase(java.util.Locale.ROOT);
-        boolean found = false;
-        for (int index = 0; index < rows.getChildCount(); index += 2) {
-            var row = rows.getChildAt(index);
-            boolean matches = ((String) row.getTag()).contains(query);
-            row.setVisibility(matches ? View.VISIBLE : View.GONE);
-            if (index > 0) rows.getChildAt(index - 1).setVisibility(
-                    found && matches ? View.VISIBLE : View.GONE);
-            found |= matches;
-        }
-        rows.setVisibility(found ? View.VISIBLE : View.GONE);
-        appsListHost.getChildAt(1).setVisibility(found ? View.GONE : View.VISIBLE);
-    }
-
-    private LinearLayout buildAppsFilterHeader(ReleaseDashboardState state) {
-        filterChips.clear();
-        providerChips.clear();
-        var header = ui.vertical();
-        var scrollOne = ui.horizontalScroll();
-        var rowOne = ui.horizontal();
-        addFilterChip(rowOne, "已注册 " + state.filtered(ReleaseDashboardState.ClientFilter.REGISTERED).size(),
-                ReleaseDashboardState.ClientFilter.REGISTERED);
-        rowOne.addView(ui.gap(6));
-        addFilterChip(rowOne, "未注册 " + state.filtered(ReleaseDashboardState.ClientFilter.UNREGISTERED).size(),
-                ReleaseDashboardState.ClientFilter.UNREGISTERED);
-        rowOne.addView(ui.gap(6));
-        addFilterChip(rowOne, "已暂停 " + state.pausedClients(), ReleaseDashboardState.ClientFilter.PAUSED);
-        rowOne.addView(ui.gap(6));
-        addFilterChip(rowOne, "通知关闭 " + state.mutedClients(), ReleaseDashboardState.ClientFilter.MUTED);
-        scrollOne.addView(rowOne);
-        header.addView(scrollOne, ui.matchWrap());
-
-        Map<String, Set<SupportedPushApps.Provider>> providers = providersByApp(state);
-        var available = availableProviders(providers);
-        if (selectedProvider != null && !available.contains(selectedProvider)) {
-            selectedProvider = null;
-            getPreferences(MODE_PRIVATE).edit().remove(SELECTED_PROVIDER).apply();
-        }
-        if (!available.isEmpty()) {
-            header.addView(ui.gap(8));
-            var scrollTwo = ui.horizontalScroll();
-            var rowTwo = ui.horizontal();
-            for (var provider : available) {
-                if (rowTwo.getChildCount() > 0) rowTwo.addView(ui.gap(6));
-                long count = providers.values().stream().filter(values -> values.contains(provider)).count();
-                var chip = appFilterChip(provider.label + " " + count, selectedProvider == provider);
-                chip.setContentDescription("推送 SDK：" + provider.label + "，" + count + " 个应用");
-                chip.setSelected(selectedProvider == provider);
-                providerChips.put(chip, provider);
-                chip.setOnClickListener(view -> {
-                    view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
-                    selectedProvider = selectedProvider == provider ? null : provider;
-                    getPreferences(MODE_PRIVATE).edit().putString(SELECTED_PROVIDER,
-                            selectedProvider == null ? "" : selectedProvider.name()).apply();
-                    refreshAppsFromFilter();
+    private ConsoleApps createAppsPresenter(ReleaseDashboardState state) {
+        return new ConsoleApps(this, state, appQuery, selectedFilter, selectedProvider,
+                this::applicationName, q -> appQuery = q, f -> {
+                    selectedFilter = f;
+                    getPreferences(MODE_PRIVATE).edit().putString(SELECTED_FILTER, f.name()).apply();
+                }, p -> {
+                    selectedProvider = p;
+                    getPreferences(MODE_PRIVATE).edit().putString(SELECTED_PROVIDER, p == null ? "" : p.name()).apply();
+                }, client -> {
+                    appListScroll = scroll.getScrollY();
+                    selectedClientScope = client.scopeId();
+                    replacePage(1, 0, false);
                 });
-                rowTwo.addView(chip);
-            }
-            scrollTwo.addView(rowTwo);
-            header.addView(scrollTwo, ui.matchWrap());
-        }
-        return header;
     }
 
-    private Map<String, Set<SupportedPushApps.Provider>> providersByApp(ReleaseDashboardState state) {
-        Map<String, Set<SupportedPushApps.Provider>> providers = new HashMap<>();
-        for (var client : state.clients)
-            providers.computeIfAbsent(client.app(), app -> SupportedPushApps.providers(this, app));
-        return providers;
-    }
-
-    private java.util.EnumSet<SupportedPushApps.Provider> availableProviders(
-            Map<String, Set<SupportedPushApps.Provider>> providers) {
-        var available = java.util.EnumSet.noneOf(SupportedPushApps.Provider.class);
-        for (var values : providers.values()) available.addAll(values);
-        return available;
-    }
-
-    private void populateAppsList(ReleaseDashboardState state, boolean animate) {
-        if (appsListHost == null) return;
-        Map<String, Set<SupportedPushApps.Provider>> providers = providersByApp(state);
-        List<ReleaseDashboardState.Client> clients = state.filtered(selectedFilter);
-        if (selectedProvider != null)
-            clients.removeIf(client -> {
-                var values = providers.get(client.app());
-                return values == null || !values.contains(selectedProvider);
-            });
-        if (animate && ReleaseUi.motionEnabled(this) && appsListHost.isAttachedToWindow()
-                && appsListHost.getChildCount() > 0) {
-            android.transition.TransitionManager.endTransitions(appsListHost);
-            var transition = ReleaseUi.contentTransition();
-            transition.addListener(new android.transition.Transition.TransitionListener() {
-                @Override public void onTransitionStart(android.transition.Transition value) { }
-                @Override public void onTransitionEnd(android.transition.Transition value) {
-                    appsListAnimating = false;
-                }
-                @Override public void onTransitionCancel(android.transition.Transition value) {
-                    appsListAnimating = false;
-                }
-                @Override public void onTransitionPause(android.transition.Transition value) { }
-                @Override public void onTransitionResume(android.transition.Transition value) { }
-            });
-            appsListAnimating = true;
-            android.transition.TransitionManager.beginDelayedTransition(appsListHost, transition);
-        }
-        appsListHost.removeAllViews();
-        if (clients.isEmpty()) {
-            addEmptyAppsMessage(state.clients.isEmpty());
-            return;
-        }
-        var card = ui.card();
-        card.setPadding(0, ui.dp(4), 0, ui.dp(4));
-        for (ReleaseDashboardState.Client client : clients) {
-            if (card.getChildCount() > 0) {
-                var divider = ui.divider();
-                var line = (LinearLayout.LayoutParams) divider.getLayoutParams();
-                line.setMarginStart(ui.dp(66));
-                line.setMarginEnd(ui.dp(14));
-                card.addView(divider);
-            }
-            var top = ui.horizontal();
-            top.setMinimumHeight(ui.dp(70));
-            top.setPadding(ui.dp(14), ui.dp(8), ui.dp(14), ui.dp(8));
-            String label = applicationName(client);
-            var avatar = ui.applicationIcon(client.app(), label, 40);
-            top.addView(avatar);
-            var copy = ui.vertical();
-            var nameRow = ui.horizontal();
-            var name = ui.body(label);
-            name.setMaxLines(1);
-            name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            nameRow.addView(name, new LinearLayout.LayoutParams(0,
-                    ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-            nameRow.addView(clientBadge(client));
-            copy.addView(nameRow);
-            if (!label.equals(client.app())) {
-                copy.addView(ui.gap(5));
-                var packageName = ui.text(client.app(), 12, ui.MUTED, ui.regular);
-                packageName.setSingleLine();
-                packageName.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
-                copy.addView(packageName);
-            }
-            var params = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
-            params.setMarginStart(ui.dp(12));
-            top.addView(copy, params);
-            card.addView(top);
-            top.setTag((label + "\n" + client.app()).toLowerCase(java.util.Locale.ROOT));
-            top.setFocusable(true);
-            top.setContentDescription(label + "，查看应用详情");
-            top.setOnClickListener(view -> {
-                dismissAppSearch();
-                if (appsListHost != null)
-                    android.transition.TransitionManager.endTransitions(appsListHost);
-                appsListAnimating = false;
-                appListScroll = scroll.getScrollY();
-                selectedClientScope = client.scopeId();
-                zygisk.forget(client.app());
-                replacePage(1, 0, false);
-            });
-        }
-        appsListHost.addView(card, ui.matchWrap());
-        addEmptyAppsMessage(false);
-        filterAppRows();
-    }
-
-    private void refreshAppsFromFilter() {
-        if (selectedTab != TAB_APPS || selectedClientScope != null
-                || appsFilterHost == null || appsListHost == null || content == null) {
-            render();
-            return;
-        }
-        ReleaseDashboardState state;
-        try {
-            state = ReleaseDashboardState.read(this);
-            lastDashboard = state;
-        } catch (RuntimeException failure) {
-            render();
-            return;
-        }
-        if (selectedProvider != null
-                && !availableProviders(providersByApp(state)).contains(selectedProvider)) {
-            selectedProvider = null;
-            getPreferences(MODE_PRIVATE).edit().remove(SELECTED_PROVIDER).apply();
-        }
-        for (var entry : filterChips.entrySet()) {
-            boolean selected = entry.getValue() == selectedFilter;
-            ui.applySegmentedSelection(entry.getKey(), selected);
-            entry.getKey().setContentDescription(entry.getKey().getText()
-                    + (selected ? "，当前筛选" : ""));
-        }
-        for (var entry : providerChips.entrySet())
-            ui.applySegmentedSelection(entry.getKey(), entry.getValue() == selectedProvider);
-        populateAppsList(state, true);
-    }
-
-    private TextView clientBadge(ReleaseDashboardState.Client client) {
-        boolean warning = client.targetMissing()
-                || client.reregisterRequested()
-                || client.accepted() && (!client.supported()
-                        || client.paused() || client.notificationsOff());
-        return ui.badge(client.stateLabel(), warning ? ui.WARNING_SOFT
-                : client.accepted() ? ui.POSITIVE_SOFT : ui.ACTIVE,
-                warning ? ui.WARNING : client.accepted() ? ui.POSITIVE : ui.FAINT);
+    /** Dispose a visible application search IME when its page leaves the shared navigator. */
+    private void dismissAppSearch() {
+        View focus = getCurrentFocus();
+        if (focus == null) return;
+        getSystemService(android.view.inputmethod.InputMethodManager.class)
+                .hideSoftInputFromWindow(focus.getWindowToken(), 0);
+        focus.clearFocus();
     }
 
     private String applicationName(ReleaseDashboardState.Client client) {
@@ -1192,87 +993,22 @@ public final class ReleaseActivity extends Activity {
     }
 
     private void renderClientDetails(ReleaseDashboardState.Client client) {
-        var card = ui.card();
-        card.setPadding(ui.dp(17), 0, ui.dp(17), ui.dp(4));
-        var identity = ui.horizontal();
-        identity.setPadding(0, ui.dp(22), 0, ui.dp(22));
-        String name = applicationName(client);
-        identity.addView(ui.applicationIcon(client.app(), name, 54));
-        identity.addView(ui.gap(12));
-        identity.addView(ui.rowHeader(name, name.equals(client.app()) ? null : ui.muted(client.app()), clientBadge(client)),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        card.addView(identity);
-        card.addView(ui.divider());
-        card.addView(ui.clientSwitch(R.drawable.ic_client_pause, "暂停推送", null,
-                client.paused(), client.accepted(), (button, checked) -> runClientAction(() ->
-                        ReleaseClientControls.setPaused(this, client, checked))));
-        card.addView(ui.divider());
-        card.addView(ui.clientSwitch(R.drawable.ic_client_send, "以应用身份推送通知",
-                "失败时由推送服务发送", !client.notificationsOff(), client.accepted(),
-                (button, checked) -> runClientAction(() ->
-                        ReleaseClientControls.setNotifications(this, client, checked))));
-        card.addView(ui.divider());
-        zygisk.addSwitch(card, ui, this, client.app(), this::renderIfClientDetails);
-        var settings = clientAction(card, "通知设置", R.drawable.ic_settings_bell);
-        settings.setEnabled(client.accepted());
-        settings.setAlpha(client.accepted() ? 1f : .45f);
-        settings.setOnClickListener(view -> {
-            try {
-                ReleaseClientControls.openSettings(this, client);
-            } catch (Exception failure) {
-                toast("操作失败：" + failure.getClass().getSimpleName());
-            }
-        });
-        if (!client.pushTime().isEmpty()) {
-            card.addView(ui.label("已设置推送时段"));
-            card.addView(ui.gap(12));
-        }
-        addRegistrationId(card, client.registrationId());
-        var reregister = clientAction(card, "注销后重新注册", R.drawable.ic_client_refresh);
-        reregister.setOnClickListener(view -> requestClientReregistration(client));
-        content.addView(card, ui.matchWrap());
+        composeDetail=createDetailPresenter(client);
+        content.addView(composeDetail.getView(),ui.matchWrap());
+    }
+    private ConsoleAppDetail createDetailPresenter(ReleaseDashboardState.Client client){
+        detailClient=client;
+        return new ConsoleAppDetail(this,client,applicationName(client),zygisk.rowState(this,client.app(),this::render),
+            checked -> runClientAction(() -> ReleaseClientControls.setPaused(this,detailClient,checked)),
+            checked -> runClientAction(() -> ReleaseClientControls.setNotifications(this,detailClient,checked)),
+            checked -> zygisk.update(this,detailClient.app(),checked,this::render),
+            () -> {try {ReleaseClientControls.openSettings(this,detailClient);} catch(Exception e) {toast("操作失败："+e.getClass().getSimpleName());}},
+            () -> requestClientReregistration(detailClient));
     }
 
-    private TextView clientAction(LinearLayout card, String title, int icon) {
-        card.addView(ui.divider());
-        var row = ui.settingTitle(title);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setMinHeight(ui.dp(56));
-        row.setFocusable(true);
-        row.setCompoundDrawablePadding(ui.dp(12));
-        if (icon != 0) {
-            var leading = getDrawable(icon).mutate();
-            leading.setTint(ui.ACCENT);
-            var arrow = getDrawable(R.drawable.ic_client_next).mutate();
-            arrow.setTint(ui.MUTED);
-            row.setCompoundDrawablesRelativeWithIntrinsicBounds(leading, null, arrow, null);
-        }
-        card.addView(row, ui.matchWrap());
-        return row;
-    }
-
-    private void addRegistrationId(LinearLayout card, String id) {
-        var heading = clientAction(card, "RegistrationID", 0);
-        heading.setFocusable(false);
-        heading.setAccessibilityHeading(true);
-        var registration = ui.text(id == null || id.isEmpty() ? "未登记" : id, 13, ui.MUTED, ui.mono);
-        registration.setTextIsSelectable(true);
-        registration.setSingleLine(false);
-        registration.setHorizontallyScrolling(false);
-        registration.setPadding(0, 0, 0, ui.dp(14));
-        card.addView(registration, ui.matchWrap());
-    }
-
-    private void renderIfClientDetails() {
-        if (selectedTab == TAB_APPS && selectedClientScope != null) render();
-    }
 
     private boolean closeClientDetails() {
         if (selectedTab != TAB_APPS || selectedClientScope == null) return false;
-        if (appsListHost != null) android.transition.TransitionManager.endTransitions(appsListHost);
-        appsListAnimating = false;
-        appsFilterHost = null;
-        appsListHost = null;
         selectedClientScope = null;
         replacePage(-1, appListScroll, false);
         return true;
@@ -1281,15 +1017,22 @@ public final class ReleaseActivity extends Activity {
     // API 33+ uses the registered OnBackInvokedCallback; retain this for older devices.
     @android.annotation.SuppressLint("GestureBackNavigation")
     @Override public void onBackPressed() {
+        if (appearanceStyleSwitch) return;
+        styleMotion.cancel();
         if (!closeLogPage() && !closeSettingsPage() && !closeClientDetails()) super.onBackPressed();
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
+        if (appearanceSnapshotToken != 0L) state.putLong("appearance_snapshot_token", appearanceSnapshotToken);
+        if(ReleaseAppearance.style(this)==ReleaseAppearance.Style.CLASSIC && !composeHeader.isSubpage() && scroll.isLaidOut())primaryTabScroll[selectedTab]=scroll.getScrollY();
+        state.putIntArray("primary_tab_scroll",primaryTabScroll);
         state.putString("client_scope", selectedClientScope);
         state.putString("app_query", appQuery);
         state.putInt("app_list_scroll", appListScroll);
         state.putString("logs_page", logs.page.name());
         state.putString("settings_page", settings.page.name());
+        if (selectedTab == TAB_SETTINGS && settings.page == ReleaseSettings.Page.HOME)
+            state.putInt("update_ui", settings.savedUpdateUi());
         if (returnToStatusRegion) {
             state.putBoolean("return_to_status_region", true);
             state.putInt("status_region_scroll", statusRegionScroll);
@@ -1300,25 +1043,23 @@ public final class ReleaseActivity extends Activity {
         super.onSaveInstanceState(state);
     }
 
-    private TextView appFilterChip(String label, boolean selected) {
-        var chip = ui.segmentedButton(label, selected);
-        chip.setSingleLine();
-        chip.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        chip.setPadding(ui.dp(12), chip.getPaddingTop(), ui.dp(12), chip.getPaddingBottom());
-        return chip;
-    }
-
-    private void addFilterChip(LinearLayout parent, String label, ReleaseDashboardState.ClientFilter filter) {
-        var chip = appFilterChip(label, filter == selectedFilter);
-        filterChips.put(chip, filter);
-        chip.setOnClickListener(view -> {
-            view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
-            selectedFilter = selectedFilter == filter ? ReleaseDashboardState.ClientFilter.ALL : filter;
-            getPreferences(MODE_PRIVATE).edit().putString(SELECTED_FILTER, selectedFilter.name()).apply();
-            refreshAppsFromFilter();
+    /** Same guarded action in both presentations; cancel/outside/back never execute it. */
+    void confirmAction(String title, String summary, String accept, Runnable action) {
+        if (colorOsSurface != null && usesFullColorOsSettings()) {
+            colorOsSurface.confirm(title, summary, accept, action);
+            return;
+        }
+        var surface = ReleaseDialog.create(this, ui, title, summary);
+        var cancel = ui.button("取消", false);
+        var confirm = ui.button(accept, true);
+        cancel.setOnClickListener(v -> surface.dialog.dismiss());
+        confirm.setOnClickListener(v -> {
+            if (!surface.dialog.isShowing()) return;
+            surface.dialog.dismiss();
+            action.run();
         });
-        parent.addView(chip);
+        surface.card.addView(ReleaseDialog.actions(this, ui, cancel, confirm), ui.matchWrap());
+        surface.present();
     }
 
     void requestLogExport(boolean text) {
@@ -1332,17 +1073,10 @@ public final class ReleaseActivity extends Activity {
             openLogPicker(text);
             return;
         }
-        var surface = ReleaseDialog.create(this, ui, text ? "日志包含敏感字段" : "诊断包包含敏感字段",
-                enabled.isEmpty() ? "已记录的敏感内容也会导出。" : "当前已开启：" + String.join("、", enabled));
-        var cancel = ui.button("取消", false);
-        cancel.setOnClickListener(view -> surface.dialog.dismiss());
-        var export = ui.button("仍然导出", true);
-        export.setOnClickListener(view -> {
-            surface.dialog.dismiss();
+        confirmAction(text ? "日志包含敏感字段" : "诊断包包含敏感字段",
+                enabled.isEmpty() ? "已记录的敏感内容也会导出。" : "当前已开启：" + String.join("、", enabled), "仍然导出", () -> {
             openLogPicker(text);
         });
-        surface.card.addView(ReleaseDialog.actions(this, ui, cancel, export), ui.matchWrap());
-        surface.present();
     }
 
     private void openLogPicker(boolean text) {
@@ -1467,6 +1201,8 @@ public final class ReleaseActivity extends Activity {
             return;
         }
         int direction = page.depth() >= settings.page.depth() ? 1 : -1;
+        if (settings.page == ReleaseSettings.Page.FORWARDING) settings.leaveForwardingPage();
+        if (settings.page == ReleaseSettings.Page.HOME) settings.leaveUpdatePage();
         settings.discardRegionPicker();
         settings.page = page;
         replacePage(direction, 0, false);
@@ -1502,25 +1238,18 @@ public final class ReleaseActivity extends Activity {
             return;
         }
         suppressingDelegationToggle = true;
-        button.setChecked(true);
+        if (button!=null) button.setChecked(true);
         suppressingDelegationToggle = false;
-        button.setContentDescription("通知委托（Root），已开启，点按切换");
-        var surface = ReleaseDialog.create(this, ui, "关闭通知委托？",
-                "关闭后将撤销已配置应用指向 Framework 的通知委托，其他委托会保留。");
-        var cancel = ui.button("取消", false);
-        cancel.setOnClickListener(view -> surface.dialog.dismiss());
-        var confirm = ui.button("关闭", true);
-        confirm.setOnClickListener(view -> {
-            surface.dialog.dismiss();
+        if (button!=null) button.setContentDescription("通知委托（Root），已开启，点按切换");
+        confirmAction("关闭通知委托？",
+                "关闭后将撤销已配置应用指向 Framework 的通知委托，其他委托会保留。", "关闭", () -> {
             suppressingDelegationToggle = true;
-            button.setChecked(false);
+            if (button!=null) button.setChecked(false);
             suppressingDelegationToggle = false;
             ServiceEventLog.record(this, "UI_DELEGATION_DISABLED");
             RootNotificationDelegation.setEnabled(this, false);
             render();
         });
-        surface.card.addView(ReleaseDialog.actions(this, ui, cancel, confirm), ui.matchWrap());
-        surface.present();
     }
 
     private void showIconProxyDialog() {
@@ -1612,10 +1341,7 @@ public final class ReleaseActivity extends Activity {
     }
 
     private void showZygiskDialog() {
-        zygisk.showEditor(this, ui, this::render, () -> {
-            settings.markModuleUnavailable();
-            render();
-        });
+        zygisk.showEditor(this, ui, this::render);
     }
 
     private void runClientAction(Action action) {
@@ -1629,14 +1355,9 @@ public final class ReleaseActivity extends Activity {
     }
 
     private void requestClientReregistration(ReleaseDashboardState.Client client) {
-        var surface = ReleaseDialog.create(this, ui, "注销后重新注册？",
+        confirmAction("注销后重新注册？",
                 "将重新打开应用；应用再次发起注册时，先向云端注销旧登记，"
-                        + "确认成功后再提交新注册。不会提前清除现有登记，也不会清除应用自身数据。");
-        var cancel = ui.button("取消", false);
-        cancel.setOnClickListener(view -> surface.dialog.dismiss());
-        var confirm = ui.button("继续", true);
-        confirm.setOnClickListener(view -> {
-            surface.dialog.dismiss();
+                        + "确认成功后再提交新注册。不会提前清除现有登记，也不会清除应用自身数据。", "继续", () -> {
             try {
                 ReleaseClientControls.requestReregistration(this, client);
                 toast("已请求重新注册；再次发起注册时将先注销旧登记");
@@ -1645,19 +1366,12 @@ public final class ReleaseActivity extends Activity {
             }
             render();
         });
-        surface.card.addView(ReleaseDialog.actions(this, ui, cancel, confirm), ui.matchWrap());
-        surface.present();
     }
 
     private void requestMessageQueueReset() {
-        var surface = ReleaseDialog.create(this, ui, "重置消息队列？",
+        confirmAction("重置消息队列？",
                 "将跳过当前无法处理的消息，并从下一条继续。可能丢失该条消息；"
-                        + "应用登记、通知设置和已有通知不受影响。");
-        var cancel = ui.button("取消", false);
-        cancel.setOnClickListener(view -> surface.dialog.dismiss());
-        var confirm = ui.button("重置", true);
-        confirm.setOnClickListener(view -> {
-            surface.dialog.dismiss();
+                        + "应用登记、通知设置和已有通知不受影响。", "重置", () -> {
             try {
                 ReleaseServiceController.resetMessageQueue(this);
                 toast("消息队列已重置");
@@ -1666,8 +1380,6 @@ public final class ReleaseActivity extends Activity {
             }
             render();
         });
-        surface.card.addView(ReleaseDialog.actions(this, ui, cancel, confirm), ui.matchWrap());
-        surface.present();
     }
 
     private void requestNotificationPermission() {
@@ -1681,11 +1393,19 @@ public final class ReleaseActivity extends Activity {
         android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_SHORT).show();
     }
 
+    private boolean returnedFromBackground;
+
     @Override public void onResume() {
         super.onResume();
-        settings.invalidateModel();
+        // External Root/module managers may have changed configuration while OPush was stopped.
+        // First launch, internal navigation and transient permission dialogs do not invalidate it.
+        if (returnedFromBackground) {
+            returnedFromBackground = false;
+            zygisk.invalidate();
+        }
         if (appearanceRecreatePending) {
             appearanceRecreatePending = false;
+            appearanceRecreating = true;
             recreateWithFade();
             return;
         }
@@ -1694,6 +1414,7 @@ public final class ReleaseActivity extends Activity {
     }
 
     @Override public void onPause() {
+        styleMotion.cancel();
         settingsTouchActive = false;
         refreshDeferredByTouch = false;
         settings.finishRegionMotion();
@@ -1705,19 +1426,24 @@ public final class ReleaseActivity extends Activity {
         scroll.animate().cancel();
         scroll.setTranslationX(0f);
         scroll.setAlpha(1f);
-        if (appsListHost != null) android.transition.TransitionManager.endTransitions(appsListHost);
-        appsListAnimating = false;
         super.onPause();
     }
 
+    @Override protected void onStop() {
+        returnedFromBackground = true;
+        super.onStop();
+    }
+
     @Override protected void onDestroy() {
+        styleMotion.cancel();
         settingsTouchActive = false;
         refreshDeferredByTouch = false;
+        settings.leaveForwardingPage();
+        settings.leaveUpdatePage();
         settings.discardRegionPicker();
         handler.removeCallbacks(refreshAfterControlAnimation);
         handler.removeCallbacks(recreateAfterAppearance);
         finishPageMotion();
-        if (appsListHost != null) android.transition.TransitionManager.endTransitions(appsListHost);
         zygiskWorker.shutdownNow();
         iconPreviewWorker.shutdownNow();
         super.onDestroy();
@@ -1760,8 +1486,15 @@ public final class ReleaseActivity extends Activity {
         }
 
         @Override public void recreateForAppearance() {
+            if (appearanceRecreating || appearanceStyleSwitch) return;
             appearanceRecreatePending = true;
             handler.removeCallbacks(recreateAfterAppearance);
+            if (renderedStyle != ReleaseAppearance.style(ReleaseActivity.this)
+                    && ReleaseUi.motionEnabled(ReleaseActivity.this)
+                    && selectedTab == TAB_SETTINGS && settings.page == ReleaseSettings.Page.APPEARANCE) {
+                recreateForStyle();
+                return;
+            }
             if (ReleaseUi.motionEnabled(ReleaseActivity.this)) {
                 handler.postDelayed(recreateAfterAppearance, appearanceRecreateDelay());
             } else {

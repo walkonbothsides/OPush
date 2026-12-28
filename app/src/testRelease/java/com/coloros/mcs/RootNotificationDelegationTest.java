@@ -20,7 +20,7 @@ import org.robolectric.annotation.Config;
 import org.robolectric.util.ReflectionHelpers;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 32)
+@Config(sdk = 33)
 public class RootNotificationDelegationTest {
     private static final String TARGET = "synthetic.registered.client";
     private Context context;
@@ -312,6 +312,27 @@ public class RootNotificationDelegationTest {
         assertFalse(RootNotificationDelegation.verifiedChannelReady(context, TARGET, channel, kind));
     }
 
+    @Test public void visibleLegacyGroupTriggersExactlyOneVerifiedReconciliation() throws Exception {
+        enable();
+        var provider = context.getSystemService(NotificationManager.class);
+        Shadows.shadowOf(provider).setCanNotifyAsPackage(TARGET, true);
+        Context client = context.createPackageContext(TARGET, 0);
+        var manager = client.getSystemService(NotificationManager.class);
+        manager.createNotificationChannelGroup(new android.app.NotificationChannelGroup("oplus_push", "OPlus Push"));
+        String signer = NotificationDelegateCommand.signer(context, TARGET);
+        var calls = new AtomicInteger();
+        RootNotificationDelegation.Runner runner = command -> {
+            calls.incrementAndGet();
+            return NotificationDelegateCommand.configure(client, TARGET, uid, context.getApplicationInfo().uid, signer);
+        };
+        RootNotificationDelegation.configure(context, TARGET, false, runner);
+        assertEquals("OPush", manager.getNotificationChannelGroup("oplus_push").getName());
+        assertEquals(1, calls.get());
+        RootNotificationDelegation.configure(context, TARGET, false, runner);
+        assertEquals(1, calls.get());
+        assertTrue(manager.getNotificationChannels().isEmpty());
+    }
+
     @Test public void explicitRetryReconfiguresAnExistingDelegateForChannelGroupMigration() throws Exception {
         enable();
         NotificationManager manager = context.getSystemService(NotificationManager.class);
@@ -389,6 +410,25 @@ public class RootNotificationDelegationTest {
                 PushNotificationClassification.IM));
         assertEquals(1, manager.getNotificationChannels().size());
         assertNull(manager.getNotificationChannel(PushNotificationClassification.ACCOUNT.channelId(TARGET)));
+    }
+
+    @Test public void helperRenamesExistingManagedGroupWithoutChangingChannelSettings() throws Exception {
+        Context client = context.createPackageContext(TARGET, 0);
+        var manager = client.getSystemService(NotificationManager.class);
+        manager.createNotificationChannelGroup(new android.app.NotificationChannelGroup("oplus_push", "OPlus Push"));
+        String id = NotificationDelegateCommand.channelId(TARGET);
+        var channel = new NotificationChannel(id, "普通通知", NotificationManager.IMPORTANCE_LOW);
+        channel.setGroup("oplus_push"); channel.setSound(null, null);
+        manager.createNotificationChannel(channel);
+        String signer = NotificationDelegateCommand.signer(context, TARGET);
+        assertEquals("CONFIGURED", NotificationDelegateCommand.configure(client, TARGET, uid,
+                context.getApplicationInfo().uid, signer));
+        assertEquals("OPush", manager.getNotificationChannelGroup("oplus_push").getName());
+        assertEquals("oplus_push", manager.getNotificationChannel(id).getGroup());
+        assertEquals(NotificationManager.IMPORTANCE_LOW, manager.getNotificationChannel(id).getImportance());
+        assertNull(manager.getNotificationChannel(id).getSound());
+        assertEquals(1, manager.getNotificationChannels().size());
+        assertEquals(1, manager.getNotificationChannelGroups().size());
     }
 
     @Test public void helperRenamesManagedCategoryInPlaceAndKeepsUserDisabledImportance() throws Exception {

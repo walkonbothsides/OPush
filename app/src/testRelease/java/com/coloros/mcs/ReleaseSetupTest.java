@@ -10,8 +10,10 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 32)
+@Config(sdk = 35, qualifiers = "zh-rCN-w450dp-h800dp-notnight")
+@org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
 public class ReleaseSetupTest {
+    @org.junit.Rule public final RealComposeClock clock = new RealComposeClock();
     @Test public void showsEnrollmentFailureFromTheCurrentAttempt() {
         var context = RuntimeEnvironment.getApplication();
         var attempt = context.getSharedPreferences("release_enrollment_attempt_2", 0);
@@ -22,12 +24,13 @@ public class ReleaseSetupTest {
         assertEquals("SETUP_FAILED", state.setupStatus);
         var controller = org.robolectric.Robolectric.buildActivity(ReleaseActivity.class);
         controller.get().getPreferences(0).edit().putInt("release_console_tab", 0).commit();
-        controller.create();
+        controller.setup();
         try {
+            clock.awaitComposition();
             assertEquals(1, ReleaseSettingsLayoutTest.count(controller.get().getWindow().getDecorView(),
                     "HTTPDNS · 域名解析失败（UnknownHostException）"));
         } finally {
-            controller.destroy();
+            controller.pause().stop().destroy();
         }
     }
 

@@ -10,11 +10,11 @@ import android.os.Build;
 import java.net.ProtocolException;
 import java.util.function.BiFunction;
 
-/** Uses real delegation first; the optional module replaces only publishEnhanced(). */
+/** Uses platform notification delegation first, then the provider-owned notification channel. */
 public final class NotificationPublisher {
     public static final String PUSH_CATEGORY = "OPPO Push";
     public static final String PUSH_CHANNEL_GROUP_ID = "oplus_push";
-    public static final String PUSH_CHANNEL_GROUP_NAME = "OPlus Push";
+    public static final String PUSH_CHANNEL_GROUP_NAME = "OPush";
     public static final String PUSH_CHANNEL_NAME = "普通通知";
     static final String PUSH_CHANNEL_PREFIX = "cn_downlink_research";
     static final String DIAGNOSTIC_STATE = "notification_publish_diagnostic";
@@ -53,7 +53,11 @@ public final class NotificationPublisher {
 
     static void renameOwnedPushChannels(Context c) {
         var manager = c.getSystemService(NotificationManager.class);
-        boolean groupReady = false;
+        var existingGroup = manager.getNotificationChannelGroup(PUSH_CHANNEL_GROUP_ID);
+        boolean groupReady = existingGroup != null;
+        // Android updates the display name in place for the same group ID.
+        if (existingGroup != null && !PUSH_CHANNEL_GROUP_NAME.contentEquals(existingGroup.getName()))
+            ensurePushChannelGroup(manager);
         for (var channel : manager.getNotificationChannels()) {
             String name = PushNotificationClassification.managedName(channel.getId());
             if (name == null) continue;
@@ -93,11 +97,9 @@ public final class NotificationPublisher {
         if (owner.equals(context.getPackageName()) && "local".equals(mode)) nm.cancel(tag, id);
         else if (Build.VERSION.SDK_INT >= 30 && "system_delegate".equals(mode) && nm.canNotifyAsPackage(owner))
             nm.cancelAsPackage(owner, tag, id);
-        else if (!"lsposed".equals(mode) || cancelEnhanced(context, owner, tag, id) <= 0)
+        else
             throw new SecurityException("NOTIFICATION_CANCEL_UNAVAILABLE");
     }
-
-    public static int cancelEnhanced(Context context, String target, String tag, int id) { return 0; }
 
     static Result post(Context context, String targetPackage, String channelId, CharSequence channelName,
             String tag, int id, BiFunction<Context, String, Notification> build) throws ProtocolException {
@@ -161,18 +163,6 @@ public final class NotificationPublisher {
                 recordDiagnostic(context, stage, delegateQuery, previous, targetChannelExists, notifyStarted, "error", failure);
                 throw failure;
             }
-            int enhanced = previous == null || "lsposed".equals(previous.mode()) ? publishEnhanced(context, targetPackage, channelId, channelName.toString(),
-                    tag, id, build.apply(targetContext, channelId)) : 0;
-            if (enhanced < 0) throw disabled(context, previous, "ENHANCED", enhanced == -2);
-            if (enhanced > 0) {
-                var diagnostic = context.getSharedPreferences(DIAGNOSTIC_STATE, Context.MODE_PRIVATE);
-                String enhancedStage = "delegate_rejected".equals(diagnostic.getString("notify_result", ""))
-                        ? diagnostic.getString("stage", "ENHANCED") : "ENHANCED";
-                String exception = "delegate_rejected".equals(diagnostic.getString("notify_result", ""))
-                        ? diagnostic.getString("exception_class", "none") : "none";
-                recordDiagnostic(context, enhancedStage, delegateQuery, previous, targetChannelExists, notifyStarted, "lsposed", exception);
-                return new Result(targetPackage, "lsposed");
-            }
         }
         if (previous != null && !"local".equals(previous.mode()))
             throw new ProtocolException("NOTIFICATION_SLOT_PUBLISHER_UNAVAILABLE");
@@ -200,11 +190,6 @@ public final class NotificationPublisher {
         return new Result(context.getPackageName(), "local");
     }
 
-    public static void recordEnhancementFailure(Context context, String stage, Throwable failure) {
-        ServiceEventLog.recordDiagnostic(context, "NOTIFICATION_PUBLISH_DIAGNOSTIC", "", stage,
-                "ENHANCEMENT_FAILED", ServiceEventLog.exceptionType(failure));
-    }
-
     private static void recordDiagnostic(Context context, String stage, boolean delegateQuery, Result previous,
             boolean targetChannelExists, boolean notifyStarted, String result, Throwable failure) {
         recordDiagnostic(context, stage, delegateQuery, previous, targetChannelExists, notifyStarted, result,
@@ -215,7 +200,7 @@ public final class NotificationPublisher {
             boolean targetChannelExists, boolean notifyStarted, String result, String exceptionClass) {
         try {
             String previousMode = previous == null ? "none"
-                    : java.util.Set.of("local", "system_delegate", "lsposed").contains(previous.mode())
+                    : java.util.Set.of("local", "system_delegate").contains(previous.mode())
                     ? previous.mode() : "other";
             context.getSharedPreferences(DIAGNOSTIC_STATE, Context.MODE_PRIVATE).edit()
                     .putLong("updated_at", System.currentTimeMillis())
@@ -262,12 +247,6 @@ public final class NotificationPublisher {
         if (channel == null) throw new ProtocolException("NOTIFICATION_SLOT_PUBLISHER_UNAVAILABLE");
         if (channel.getImportance() == NotificationManager.IMPORTANCE_NONE)
             throw disabled(context, previous, route, true);
-    }
-
-    /** 0 = unavailable, 1 = accepted, -1 = app disabled, -2 = channel disabled. */
-    public static int publishEnhanced(Context context, String targetPackage, String channelId,
-            String channelName, String tag, int id, Notification notification) {
-        return 0;
     }
 
     static String merge(String previous, String current) {

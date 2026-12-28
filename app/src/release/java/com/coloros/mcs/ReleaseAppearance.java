@@ -15,6 +15,25 @@ final class ReleaseAppearance {
         Mode(String label) { this.label = label; }
     }
 
+    enum Style {
+        CLASSIC("经典 OPush"), COUI("COUI");
+        final String label;
+        Style(String label) { this.label = label; }
+    }
+
+    // Separate key: changing component style must never overwrite theme mode or wallpaper.
+    static Style style(Context context) {
+        String value = context.getSharedPreferences(SETTINGS, Context.MODE_PRIVATE)
+                .getString("ui_style", Style.CLASSIC.name());
+        return Style.COUI.name().equals(value) ? Style.COUI : Style.CLASSIC;
+    }
+
+    static void setStyle(Context context, Style style) {
+        if (!context.getSharedPreferences(SETTINGS, Context.MODE_PRIVATE).edit()
+                .putString("ui_style", java.util.Objects.requireNonNull(style).name()).commit())
+            throw new IllegalStateException("Unable to persist UI style");
+    }
+
     private ReleaseAppearance() {}
 
     static Mode get(Context context) {

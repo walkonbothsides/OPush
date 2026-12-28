@@ -24,7 +24,7 @@ import org.robolectric.shadows.ShadowToast;
 import org.robolectric.util.ReflectionHelpers;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 32)
+@Config(sdk = 33)
 public class LogExportFlowTest {
     @Test public void wallpaperPickerNeverExportsLogsToTheSelectedPhoto() throws Exception {
         var controller = Robolectric.buildActivity(ReleaseActivity.class).setup();

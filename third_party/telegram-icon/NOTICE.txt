@@ -1,0 +1,4 @@
+Telegram logo, unmodified 128x128 PNG.
+Source: https://github.com/telegramdesktop/tdesktop/blob/ee5819bf3913f9e61cb4135c07bb37f58798711e/Telegram/Resources/art/icon128.png
+Telegram permits use of its logos for forward-to-Telegram buttons and similar identification: https://telegram.org/tour/screenshots
+OPush is not affiliated with or endorsed by Telegram.

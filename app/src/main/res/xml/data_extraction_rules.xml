@@ -1,5 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <data-extraction-rules xmlns:android="http://schemas.android.com/apk/res/android">
-    <cloud-backup><exclude domain="root" path="." /></cloud-backup>
-    <device-transfer><exclude domain="root" path="." /></device-transfer>
+    <cloud-backup>
+        <exclude domain="root" path="." />
+        <exclude domain="sharedpref" path="notification_forwarding.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="root" path="." />
+        <exclude domain="sharedpref" path="notification_forwarding.xml" />
+    </device-transfer>
 </data-extraction-rules>

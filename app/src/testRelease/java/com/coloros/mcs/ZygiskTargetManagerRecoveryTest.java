@@ -11,7 +11,7 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 32)
+@Config(sdk = 33)
 public class ZygiskTargetManagerRecoveryTest {
     private Context context;
 
@@ -33,6 +33,7 @@ public class ZygiskTargetManagerRecoveryTest {
         assertTrue(ZygiskTargetManager.write(context, "com.example.client", root));
         assertTrue(root.config.contains("profile=oplus"));
         assertTrue(root.config.contains("com.example.client"));
+        assertTrue(root.config.contains("rules_explicit=true\n"));
         assertEquals("TARGETS_SAVED", ZygiskTargetManager.lastResult(context).code());
     }
 
@@ -40,13 +41,14 @@ public class ZygiskTargetManagerRecoveryTest {
         ZygiskTargetManager.RootRunner root = script -> {
             if (script.contains("cat ")) return "# config\nspoof=on\n";
             throw new ZygiskTargetManager.Failure("MODULE_MISSING",
-                    "未安装 OPlus Region Zygisk 模块");
+                    "未安装 OPush Zygisk 模块");
         };
 
         assertFalse(ZygiskTargetManager.write(context, "com.example.client", root));
         var last = ZygiskTargetManager.lastResult(context);
         assertEquals("MODULE_MISSING", last.code());
-        assertTrue(last.detail().contains("未安装"));
+        assertEquals("未安装 OPush Zygisk 模块", last.detail());
+        assertEquals("未安装 OPush Zygisk 模块", ZygiskTargetManager.failureForExit(42,"").userMessage());
     }
 
     @Test public void rootDenialCarriesTheReasonToTheCaller() {
@@ -70,6 +72,7 @@ public class ZygiskTargetManagerRecoveryTest {
         assertEquals("com.example.client\n", ZygiskTargetManager.readInstalledTargets(context, module));
         ZygiskTargetManager.writeInstalledTargets(context, "com.example.other", module);
         assertTrue(module.config.contains("com.example.other\n"));
+        assertTrue(module.config.contains("rules_explicit=true\n"));
         assertTrue(module.config.contains("-com.example.denied\n"));
         assertTrue(module.config.contains("com.example.client|com.example.client:remote\n"));
         String kept = context.getSharedPreferences("zygisk_targets", 0).getString("value", "");
@@ -103,6 +106,7 @@ public class ZygiskTargetManagerRecoveryTest {
             }
             config = "# OPlus Region Zygisk\nprofile=oplus\nobserve=false\nspoof=on\n"
                     + "com.example.client\n";
+            if (script.contains("rules_explicit=true")) config += "rules_explicit=true\n";
             return "";
         }
     }

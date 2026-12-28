@@ -14,127 +14,99 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 32)
+@Config(sdk = 35, qualifiers = "zh-rCN-w450dp-h800dp-notnight")
+@org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
 public class ReleaseSettingsLayoutTest {
+    @org.junit.Rule public final LegacySettingsClock clock=new LegacySettingsClock();
+    private void sync(){ settleMotion();clock.awaitComposition(); }
+    private void show(View root,String... labels){sync();for(var l:labels)assertTrue("Missing: "+l,ConsoleSemantics.has(root,l));}
+    private void hide(View root,String... labels){sync();for(var l:labels)assertFalse("Unexpected: "+l,ConsoleSemantics.has(root,l));}
+    private void go(View root,String... labels){for(var l:labels){sync();open(root,l);sync();}}
+    private void select(View root,String label){sync();assertTrue(label,LegacySettingsProbe.clickRadio(root,label));sync();assertEquals(Boolean.TRUE,LegacySettingsProbe.selected(root,label));}
+    private void order(View root,String... labels){float top=Float.NEGATIVE_INFINITY;for(var l:labels){var b=LegacySettingsProbe.bounds(root,l);assertTrue(l+" order",b.top>=top);top=b.top;}}
     @Test public void categoriesKeepControlsOnTheirOwnPages() {
-        var controller = Robolectric.buildActivity(ReleaseActivity.class);
-        var activity = controller.get();
-        activity.getPreferences(0).edit().putInt("release_console_tab", 3).commit();
+        var controller=Robolectric.buildActivity(ReleaseActivity.class);
+        var activity=controller.get();
+        activity.getPreferences(0).edit().putInt("release_console_tab",3).commit();
         controller.setup();
-        try {
-            var root = activity.getWindow().getDecorView();
-            var status = org.robolectric.util.ReflectionHelpers.<TextView>getField(activity, "headerStatus");
-            assertNotNull(text(root, "设置"));
-            assertEquals(View.VISIBLE, ((View) status.getParent()).getVisibility());
-            assertNotNull(text(root, "设备与权限"));
-            assertNotNull(text(root, "外观"));
-            assertNotNull(text(root, NotificationIconCatalog.mode(activity).label));
-            assertNull(text(root, BuildConfig.VERSION_NAME));
-            assertEquals(1, count(root, "推送服务"));
-            assertNull(text(root, "更新图标库"));
-            assertNull(text(root, "通知委托"));
-            open(root, "设备与权限");
-            settleMotion();
-            status = org.robolectric.util.ReflectionHelpers.getField(activity, "headerStatus");
-            assertEquals(View.GONE, ((View) status.getParent()).getVisibility());
-            assertNotNull(text(root, "服务必需"));
-            assertNotNull(text(root, "基础权限"));
-            var permissionHeading = (TextView) text(root, "扩展权限");
-            assertNotNull(permissionHeading);
-            assertNotNull(text(root, "Root 权限"));
-            assertNotNull(text(root, "未检查"));
-            assertNotNull(text(root, "电池优化"));
-            assertNotNull(text(root, "通知权限"));
-            assertNull(text(root, "推送服务"));
-            assertNull(text(root, "通知委托"));
-            open(root, "设备登记");
-            assertNotNull(text(root, "连接区域"));
-            activity.onBackPressed();
-            settleMotion();
-            assertNotNull(text(root, "通知权限"));
-            activity.onBackPressed();
-            settleMotion();
-            open(root, "高级设置");
-            assertNotNull(text(root, "通知委托"));
-            assertNotNull(text(root, "Root"));
-            assertNotNull(text(root, "Zygisk 目标应用"));
-            assertAdvancedGroups(root);
-            var moduleHeading = (TextView) text(root, "Zygisk 辅助模块");
-            assertEquals(permissionHeading.getTextSize(), moduleHeading.getTextSize(), .01f);
-            assertEquals(permissionHeading.getCurrentTextColor(), moduleHeading.getCurrentTextColor());
-            assertEquals(permissionHeading.getTypeface(), moduleHeading.getTypeface());
-            assertEquals(permissionHeading.getPaddingLeft(), moduleHeading.getPaddingLeft());
-            assertEquals(permissionHeading.getPaddingBottom(), moduleHeading.getPaddingBottom());
-            View model = text(root, "伪装机型");
-            assertNotNull(model);
-            while (!model.isClickable()) model = (View) model.getParent();
-            assertFalse(model.isEnabled());
-            assertFalse(clickableRow(root, "Zygisk 目标应用").isEnabled());
-            assertNull(text(root, "重新配置"));
-            activity.onBackPressed();
-            settleMotion();
-            open(root, "关于");
-            assertNotNull(text(root, "版本"));
-            assertNotNull(text(root, "兼容 SDK 版本"));
-            assertEquals(android.view.Gravity.CENTER,
-                    ((TextView) text(root, "OPush")).getGravity() & android.view.Gravity.CENTER);
-            assertNotNull(text(root, BuildConfig.VERSION_NAME));
-            var versionLabel = (TextView) text(root, "版本");
-            var versionValue = (TextView) text(root, BuildConfig.VERSION_NAME);
-            assertNotEquals(versionLabel.getCurrentTextColor(), versionValue.getCurrentTextColor());
-            assertTrue(versionValue.getTextSize() < versionLabel.getTextSize());
-            assertFalse(versionValue.getTypeface() != null && versionValue.getTypeface().isBold());
-            assertNotNull(text(root, "致谢"));
-            assertNotNull(text(root, "Android 通知图标适配计划"));
-            assertNotNull(text(root, "应用图标设计规划"));
-            assertGithubLink(activity, root, "项目主页", "walkonbothsides/OPush");
-            assertGithubLink(activity, root, "NihilityT/MiPushFramework", "NihilityT/MiPushFramework");
-            assertGithubLink(activity, root, "magisk317/MiPushFramework", "magisk317/MiPushFramework");
-            assertGithubLink(activity, root, "Mangi-11", "Mangi-11");
-            assertGithubLink(activity, root, "HMSPush", "fei-ke/HMSPush");
-            assertGithubLink(activity, root, "Android Notification Icon Project (ANIP)",
-                    "BetterAndroid/android-notification-icon-project");
-            assertGithubLink(activity, root, "toorux", "toorux?tab=repositories");
-            assertGithubLink(activity, root, "Material Components for Android",
-                    "material-components/material-components-android");
-            assertGithubLink(activity, root, "Geist", "vercel/geist-font");
-        } finally {
-            controller.pause().stop().destroy();
-        }
-    }
-
-    private static ReleaseStoneLayout enclosingCard(View view) {
-        assertNotNull(view);
-        while (view != null && !(view instanceof ReleaseStoneLayout)) {
-            var parent = view.getParent();
-            view = parent instanceof View ? (View) parent : null;
-        }
-        assertNotNull(view);
-        return (ReleaseStoneLayout) view;
+        try{
+            var root=activity.getWindow().getDecorView();
+            show(root,"设置","设备与权限","外观",NotificationIconCatalog.mode(activity).label);
+            hide(root,BuildConfig.VERSION_NAME,"更新图标库","通知委托");
+            assertEquals(1,count(root,"推送服务"));
+            go(root,"设备与权限");
+            show(root,"服务必需","基础权限","扩展权限","Root 权限","未检查","电池优化","通知权限");
+            hide(root,"推送服务","通知委托");
+            float headingSize=LegacySettingsProbe.textSize(root,"扩展权限");
+            long headingColor=LegacySettingsProbe.textColor(root,"扩展权限");
+            int headingWeight=LegacySettingsProbe.textWeight(root,"扩展权限");
+            float formTolerance=activity.getResources().getDisplayMetrics().density*2;
+            assertEquals(LegacySettingsProbe.bounds(root,"设备登记").left,LegacySettingsProbe.bounds(root,"服务必需").left,formTolerance);
+            assertEquals(LegacySettingsProbe.bounds(root,"通知权限").left,LegacySettingsProbe.bounds(root,"基础权限").left,formTolerance);
+            assertEquals(LegacySettingsProbe.bounds(root,"Root 权限").left,LegacySettingsProbe.bounds(root,"扩展权限").left,formTolerance);
+            assertEquals(17f,LegacySettingsProbe.textSize(root,"Root 权限"),.01f);
+            assertEquals(15f,LegacySettingsProbe.textSize(root,"未检查"),.01f);
+            go(root,"设备登记");show(root,"连接区域");
+            activity.onBackPressed();show(root,"通知权限");
+            activity.onBackPressed();go(root,"高级设置");
+            show(root,"通知委托","Root","Zygisk 目标应用");assertAdvancedGroups(root);
+            assertEquals(headingSize,LegacySettingsProbe.textSize(root,"Zygisk 辅助模块"),.01f);
+            assertEquals(headingColor,LegacySettingsProbe.textColor(root,"Zygisk 辅助模块"));
+            assertEquals(headingWeight,LegacySettingsProbe.textWeight(root,"Zygisk 辅助模块"));
+            float itemLeft=LegacySettingsProbe.bounds(root,"伪装机型").left;
+            float tolerance=activity.getResources().getDisplayMetrics().density*2;
+            assertEquals(itemLeft,LegacySettingsProbe.bounds(root,"Zygisk 辅助模块").left,tolerance);
+            assertEquals(itemLeft,LegacySettingsProbe.bounds(root,"通知委托").left,tolerance);
+            assertModuleRows(root,false);hide(root,"重新配置");
+            activity.onBackPressed();go(root,"关于");
+            show(root,"OPush","版本","兼容 SDK 版本",BuildConfig.VERSION_NAME,"致谢","Android 通知图标适配计划","应用图标设计规划");
+            assertTrue(LegacySettingsProbe.textSize(root,BuildConfig.VERSION_NAME)<LegacySettingsProbe.textSize(root,"版本"));
+            assertEquals(LegacySettingsProbe.bounds(root,"版本").left,LegacySettingsProbe.bounds(root,"致谢").left,formTolerance);
+            assertEquals(LegacySettingsProbe.bounds(root,"版本").left,LegacySettingsProbe.bounds(root,"Android 通知图标适配计划").left,formTolerance);
+            assertEquals(17f,LegacySettingsProbe.textSize(root,"版本"),.01f);
+            assertEquals(17f,LegacySettingsProbe.textSize(root,"项目主页"),.01f);
+            assertEquals(15f,LegacySettingsProbe.textSize(root,BuildConfig.VERSION_NAME),.01f);
+            assertEquals(13f,LegacySettingsProbe.textSize(root,"Android 通知图标适配计划"),.01f);
+            assertNotEquals(LegacySettingsProbe.textColor(root,"版本"),LegacySettingsProbe.textColor(root,BuildConfig.VERSION_NAME));
+            assertTrue(LegacySettingsProbe.textWeight(root,BuildConfig.VERSION_NAME)<700);
+            var brand=LegacySettingsProbe.bounds(root,"OPush");
+            assertEquals(root.getWidth()/2f,brand.centerX(),activity.getResources().getDisplayMetrics().density*3);
+            assertGithubLink(activity,root,"项目主页","walkonbothsides/OPush");
+            assertGithubLink(activity,root,"MiPushFramework","NihilityT/MiPushFramework");
+            assertGithubLink(activity,root,"magisk317/MiPushFramework","magisk317/MiPushFramework");
+            assertGithubLink(activity,root,"Mangi-11","Mangi-11");
+            assertGithubLink(activity,root,"HMSPush","fei-ke/HMSPush");
+            assertGithubLink(activity,root,"Android Notification Icon Project (ANIP)","BetterAndroid/android-notification-icon-project");
+            assertGithubLink(activity,root,"toorux","toorux?tab=repositories");
+            assertGithubLink(activity,root,"Material Components for Android","material-components/material-components-android");
+            assertGithubLink(activity,root,"Geist","vercel/geist-font");
+            assertGithubLink(activity,root,"COUI","suqi8/coui");
+            show(root,"OPPO Sans");
+            hide(root,"NihilityT/MiPushFramework");
+            order(root,"致谢","Android Notification Icon Project (ANIP)","COUI","Geist","HMSPush",
+                    "magisk317/MiPushFramework","Mangi-11","Material Components for Android",
+                    "MiPushFramework","OPPO Sans","toorux");
+            hide(root,"界面字体","OPPO Sans 4.0");
+            open(root,"OPPO Sans");
+            var fontLink=org.robolectric.Shadows.shadowOf(activity).getNextStartedActivity();
+            assertNotNull(fontLink);
+            assertEquals(android.content.Intent.ACTION_VIEW,fontLink.getAction());
+            assertEquals("https://www.coloros.com/article/A00000074/",fontLink.getDataString());
+        }finally{controller.pause().stop().destroy();}
     }
 
     private static void assertAdvancedGroups(View root) {
-        var region = enclosingCard(text(root, "推送区域"));
-        var delegation = enclosingCard(text(root, "通知委托"));
-        var zygisk = enclosingCard(text(root, "伪装机型"));
-        assertSame(zygisk, enclosingCard(text(root, "Zygisk 目标应用")));
-        assertNotSame(region, delegation);
-        assertNotSame(region, zygisk);
-        assertNotSame(delegation, zygisk);
-        assertSame(delegation.getParent(), zygisk.getParent());
-        var remainder = (ViewGroup) delegation.getParent();
-        assertSame(region.getParent(), remainder.getParent());
-        assertTrue(remainder.indexOfChild(delegation) < remainder.indexOfChild(zygisk));
-        View heading = text(root, "Zygisk 辅助模块");
-        assertNotNull(heading);
-        assertSame(remainder, heading.getParent());
-        assertEquals(remainder.indexOfChild(zygisk) - 1, remainder.indexOfChild(heading));
-        assertTrue(heading.isAccessibilityHeading());
-        assertEquals(1, count(root, "Zygisk 辅助模块"));
-        assertEquals(1, count(root, "推送区域"));
-        assertEquals(1, count(root, "通知委托"));
-        assertEquals(1, count(root, "伪装机型"));
-        assertEquals(1, count(root, "Zygisk 目标应用"));
+        assertTrue(LegacySettingsProbe.heading(root,"Zygisk 辅助模块"));
+        assertTrue(LegacySettingsProbe.closerGroup(root,"伪装机型","Zygisk 目标应用","通知委托"));
+        assertTrue(LegacySettingsProbe.closerGroup(root,"伪装机型","Zygisk 目标应用","推送区域"));
+        // Measured layout order and repeated semantics (not old View-card identity).
+        float prev=Float.NEGATIVE_INFINITY;
+        for(var label:new String[]{"推送区域","通知委托","Zygisk 辅助模块","伪装机型","Zygisk 目标应用"}){
+            assertEquals(1,count(root,label));
+            var box=LegacySettingsProbe.bounds(root,label);
+            assertTrue(label,box.top>=prev);
+            prev=box.top;
+        }
     }
 
     static final class FakeZygiskModule implements ZygiskTargetManager.RootRunner {
@@ -182,11 +154,9 @@ public class ReleaseSettingsLayoutTest {
     }
 
     private static void assertModuleRows(View root, boolean available) {
-        for (String label : new String[]{"伪装机型", "Zygisk 目标应用"}) {
-            View row = clickableRow(root, label);
-            assertEquals(label, available, row.isEnabled());
-            assertEquals(label, available ? 1f : .5f, row.getAlpha(), .01f);
-            assertEquals(label, available, row.createAccessibilityNodeInfo().isEnabled());
+        for(var label:new String[]{"伪装机型","Zygisk 目标应用"}){
+            assertTrue(label,ConsoleSemantics.has(root,label));
+            assertEquals(label,available,ConsoleSemantics.enabled(root,label));
         }
     }
 
@@ -208,45 +178,49 @@ public class ReleaseSettingsLayoutTest {
         try {
             var root = activity.getWindow().getDecorView();
             open(root, "高级设置");
-            settleMotion();
+            sync();
             assertAdvancedGroups(root);
             assertModuleRows(root, false);
-            assertEquals("检查中…", clickableRow(root, "Zygisk 目标应用").getStateDescription());
+            assertEquals("检查中…", LegacySettingsProbe.state(root, "Zygisk 目标应用"));
             var priorDialog = org.robolectric.shadows.ShadowDialog.getLatestDialog();
-            clickableRow(root, "Zygisk 目标应用").performClick();
+            // Disabled rows must not react to a real pointer gesture even if a semantics action exists.
+            var hit=LegacySettingsProbe.bounds(root,"Zygisk 目标应用");long t=android.os.SystemClock.uptimeMillis();
+            var down=android.view.MotionEvent.obtain(t,t,android.view.MotionEvent.ACTION_DOWN,hit.centerX(),hit.centerY(),0);
+            var up=android.view.MotionEvent.obtain(t,t+40,android.view.MotionEvent.ACTION_UP,hit.centerX(),hit.centerY(),0);
+            activity.dispatchTouchEvent(down);activity.dispatchTouchEvent(up);down.recycle();up.recycle();sync();
             assertSame(priorDialog, org.robolectric.shadows.ShadowDialog.getLatestDialog());
             gate.countDown();
-            awaitZygisk(activity);
+            awaitZygisk(activity);sync();
             assertModuleRows(root, false);
-            assertEquals("Zygisk 模块不可用", clickableRow(root, "Zygisk 目标应用").getStateDescription());
+            assertEquals("测试模块不可用", LegacySettingsProbe.state(root, "Zygisk 目标应用"));
             int reads = module.reads.get();
-            var settings = org.robolectric.util.ReflectionHelpers.<ReleaseSettings>getField(activity, "settings");
+            var zygisk = org.robolectric.util.ReflectionHelpers.<ReleaseZygisk>getField(activity, "zygisk");
 
             for (String failure : new String[]{"ROOT_DENIED", "MODULE_DISABLED", null}) {
                 module.failure = failure;
-                settings.invalidateModel();
+                zygisk.invalidate();
                 org.robolectric.util.ReflectionHelpers.callInstanceMethod(activity, "render");
-                awaitZygisk(activity);
+                awaitZygisk(activity);sync();
                 assertModuleRows(root, failure == null);
                 assertEquals(++reads, module.reads.get()); // one probe for both settings rows
                 assertAdvancedGroups(root);
             }
             module.config = "profile=unknown\nspoof=on\n";
-            settings.invalidateModel();
+            zygisk.invalidate();
             org.robolectric.util.ReflectionHelpers.callInstanceMethod(activity, "render");
-            awaitZygisk(activity);
+            awaitZygisk(activity);sync();
             assertModuleRows(root, false);
             module.config = "profile=oplus\nspoof=on\n";
-            settings.invalidateModel();
+            zygisk.invalidate();
             org.robolectric.util.ReflectionHelpers.callInstanceMethod(activity, "render");
-            awaitZygisk(activity);
+            awaitZygisk(activity);sync();
             assertModuleRows(root, true);
 
             // Module disappears after the shared successful detection: the actual
             // editor read must fail closed rather than loading a local editable cache.
             module.failure = "MODULE_MISSING";
-            clickableRow(root, "Zygisk 目标应用").performClick();
-            awaitZygisk(activity);
+            ConsoleSemantics.click(root,"Zygisk 目标应用");sync();
+            awaitZygisk(activity);sync();
             var dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog();
             assertTrue(dialog.isShowing());
             var decor = dialog.getWindow().getDecorView();
@@ -269,19 +243,18 @@ public class ReleaseSettingsLayoutTest {
         controller.setup();
         try {
             var root = activity.getWindow().getDecorView();
-            open(root, "高级设置");
-            settleMotion();
-            awaitZygisk(activity);
+            go(root,"高级设置");
+            awaitZygisk(activity);sync();
             // The completion can arrive while the old page transition defers render.
             // Drain both the navigation and the module worker before asserting live rows.
             settleMotion();
             org.robolectric.util.ReflectionHelpers.callInstanceMethod(activity, "render");
-            awaitZygisk(activity);
-            var settings = org.robolectric.util.ReflectionHelpers.<ReleaseSettings>getField(activity, "settings");
+            awaitZygisk(activity);sync();
+            var zygisk = org.robolectric.util.ReflectionHelpers.<ReleaseZygisk>getField(activity, "zygisk");
             org.robolectric.util.ReflectionHelpers.callInstanceMethod(activity, "render");
             assertModuleRows(root, true);
             assertAdvancedGroups(root);
-            open(root, "伪装机型");
+            go(root,"伪装机型");
             var dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog();
             assertTrue(dialog.isShowing());
             assertFalse(dialog instanceof android.app.AlertDialog);
@@ -296,181 +269,112 @@ public class ReleaseSettingsLayoutTest {
             text(decor, "取消").performClick(); // Never write a model profile.
             assertFalse(dialog.isShowing());
             assertEquals(ZygiskTargetManager.Model.ONEPLUS,
-                    org.robolectric.util.ReflectionHelpers.getField(settings, "model"));
+                    zygisk.moduleState(activity,()->{}).configuration().model());
         } finally {
             controller.pause().stop().destroy();
         }
     }
 
     @Test public void iconPreviewModeAndLibraryStatusAreGroupedAndPreserveFocusOnRefresh() {
-        var controller = Robolectric.buildActivity(ReleaseActivity.class);
-        var activity = controller.get();
-        activity.getPreferences(0).edit().putInt("release_console_tab", 3).commit();
-        NotificationIconCatalog.setMode(activity, NotificationIconCatalog.Mode.ORIGINAL);
-        controller.setup();
-        try {
-            var root = activity.getWindow().getDecorView();
-            open(root, "通知图标");
-            settleMotion();
-            var anip = (android.widget.RadioButton) text(root, "ANIP 适配图标");
-            var preview = enclosingCard(text(root, "通知预览"));
-            assertSame(preview, enclosingCard(anip));
-            assertSame(preview, enclosingCard(text(root, "预览其他应用")));
-            assertNotSame(preview, enclosingCard(text(root, "图标库")));
-            org.robolectric.util.ReflectionHelpers.callInstanceMethod(activity, "render");
-            assertSame(anip, text(root, "ANIP 适配图标"));
-            anip.performClick();
-            assertEquals(NotificationIconCatalog.Mode.ANIP, NotificationIconCatalog.mode(activity));
-            org.robolectric.util.ReflectionHelpers.callInstanceMethod(activity, "render");
-            assertSame(anip, text(root, "ANIP 适配图标"));
-            assertTrue(anip.isChecked());
-            settleMotion();
-            assertSame(preview, enclosingCard(text(root, "图标着色")));
-            open(root, "图标库");
-            settleMotion();
-            var status = enclosingCard(text(root, "更新状态"));
-            var route = enclosingCard(text(root, "下载线路"));
-            var history = enclosingCard(text(root, "更新记录"));
-            assertSame(status, enclosingCard(text(root, "更新图标库")));
-            assertSame(history, enclosingCard(text(root, "上次成功")));
-            assertSame(history, enclosingCard(text(root, "上次尝试")));
-            assertNotSame(status, route);
-            assertSame(route, history);
-            assertNotSame(status, history);
-            var previous = NotificationIconCatalog.proxy(activity);
-            open(root, "下载线路");
-            var dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog();
-            text(dialog.getWindow().getDecorView(), "取消").performClick();
-            assertFalse(dialog.isShowing());
-            assertEquals(previous, NotificationIconCatalog.proxy(activity));
-            activity.onBackPressed();
-            settleMotion();
-            assertNotNull(text(root, "通知预览"));
-        } finally {
-            controller.pause().stop().destroy();
-        }
+        var controller=Robolectric.buildActivity(ReleaseActivity.class);
+        var activity=controller.get();activity.getPreferences(0).edit().putInt("release_console_tab",3).commit();
+        NotificationIconCatalog.setMode(activity,NotificationIconCatalog.Mode.ORIGINAL);controller.setup();
+        try{
+            var root=activity.getWindow().getDecorView();go(root,"通知图标");
+            show(root,"通知预览","ANIP 适配图标","预览其他应用","图标库");
+            order(root,"通知预览","ANIP 适配图标","预览其他应用","图标库");
+            assertTrue(LegacySettingsProbe.closerGroup(root,"通知预览","ANIP 适配图标","图标库"));
+            assertTrue(LegacySettingsProbe.closerGroup(root,"通知预览","预览其他应用","图标库"));
+            int anip=ConsoleSemantics.id(root,"ANIP 适配图标");
+            org.robolectric.util.ReflectionHelpers.callInstanceMethod(activity,"render");sync();
+            assertEquals(anip,ConsoleSemantics.id(root,"ANIP 适配图标"));
+            select(root,"ANIP 适配图标");assertEquals(NotificationIconCatalog.Mode.ANIP,NotificationIconCatalog.mode(activity));
+            org.robolectric.util.ReflectionHelpers.callInstanceMethod(activity,"render");sync();
+            assertEquals(anip,ConsoleSemantics.id(root,"ANIP 适配图标"));
+            assertEquals(Boolean.TRUE,LegacySettingsProbe.selected(root,"ANIP 适配图标"));
+            show(root,"图标着色");order(root,"ANIP 适配图标","图标着色","预览其他应用");
+            go(root,"图标库");show(root,"更新状态","下载线路","更新记录","更新图标库","上次成功","上次尝试");
+            order(root,"更新状态","更新图标库","下载线路","更新记录","上次成功","上次尝试");
+            assertTrue(LegacySettingsProbe.closerGroup(root,"更新状态","更新图标库","下载线路"));
+            assertTrue(LegacySettingsProbe.closerGroup(root,"下载线路","上次成功","更新状态"));
+            assertTrue(LegacySettingsProbe.closerGroup(root,"上次成功","上次尝试","更新状态"));
+            var previous=NotificationIconCatalog.proxy(activity);
+            go(root,"下载线路");var dialog=org.robolectric.shadows.ShadowDialog.getLatestDialog();
+            assertTrue(dialog.isShowing());text(dialog.getWindow().getDecorView(),"取消").performClick();
+            assertFalse(dialog.isShowing());assertEquals(previous,NotificationIconCatalog.proxy(activity));
+            activity.onBackPressed();show(root,"通知预览");
+        }finally{controller.pause().stop().destroy();}
     }
 
     @Test @Config(qualifiers = "w320dp-h568dp-night")
     public void appearanceAndIconLibraryWrapAtLargeFontOnSmallDarkScreen() {
         org.robolectric.RuntimeEnvironment.setFontScale(1.6f);
-        var controller = Robolectric.buildActivity(ReleaseActivity.class);
-        var activity = controller.get();
-        activity.getPreferences(0).edit().putInt("release_console_tab", 3).commit();
-        ReleaseAppearance.set(activity, ReleaseAppearance.Mode.SYSTEM);
-        controller.setup();
-        try {
-            var root = activity.getWindow().getDecorView();
-            open(root, "外观");
-            settleMotion();
-            int width = Math.round(320 * activity.getResources().getDisplayMetrics().density);
-            int height = Math.round(568 * activity.getResources().getDisplayMetrics().density);
-            layoutRoot(root, width, height);
-            var theme = enclosingCard(text(root, "主题模式"));
-            var wallpaperCard = enclosingCard(text(root, "自定义壁纸"));
-            assertNotSame(theme, wallpaperCard);
-            assertSame(wallpaperCard, enclosingCard(text(root, "选择照片")));
-            var system = (android.widget.RadioButton) text(root, "跟随系统");
-            var group = (android.widget.RadioGroup) system.getParent();
-            assertEquals(android.widget.RadioGroup.VERTICAL, group.getOrientation());
-            assertEquals(3, group.getChildCount());
-            assertTrue(system.isChecked());
-            for (int i = 0; i < group.getChildCount(); i++) {
-                var choice = (android.widget.RadioButton) group.getChildAt(i);
-                assertSame(theme, enclosingCard(choice));
-                assertNotNull(choice.getCompoundDrawablesRelative()[0]);
-                assertTrue(choice.getMeasuredHeight() >= Math.round(48 * activity.getResources().getDisplayMetrics().density));
-                assertTrue(choice.getMeasuredWidth() <= group.getMeasuredWidth());
+        var controller=Robolectric.buildActivity(ReleaseActivity.class);
+        var activity=controller.get();activity.getPreferences(0).edit().putInt("release_console_tab",3).commit();
+        ReleaseAppearance.set(activity,ReleaseAppearance.Mode.SYSTEM);controller.setup();
+        try{
+            var root=activity.getWindow().getDecorView();go(root,"外观");
+            show(root,"主题模式","自定义壁纸","选择照片");
+            order(root,"主题模式","跟随系统","浅色","深色","自定义壁纸");
+            assertTrue(LegacySettingsProbe.closerGroup(root,"主题模式","深色","自定义壁纸"));
+            assertEquals(Boolean.TRUE,LegacySettingsProbe.selected(root,"跟随系统"));
+            for(var mode:ReleaseAppearance.Mode.values()){
+                LegacySettingsProbe.assertRadio(root,mode.label);
+                var art=LegacySettingsProbe.tagBounds(root,"classic_theme_preview_"+mode.name());
+                assertEquals(.86f,art.height()/art.width(),.02f);
+                assertTrue(art.right<=LegacySettingsProbe.bounds(root,mode.label).left);
             }
-            activity.onBackPressed();
-            settleMotion();
-            open(root, "通知图标");
-            settleMotion();
-            layoutRoot(root, width, height);
-            var time = (TextView) text(root, "刚刚");
-            assertNotNull(time);
-            var meta = (ViewGroup) time.getParent();
-            assertEquals(Math.round(10 * activity.getResources().getDisplayMetrics().density), meta.getPaddingEnd());
-            assertEquals(1, time.getMaxLines());
-            assertTrue(time.getMeasuredWidth() > 0);
-            assertTrue(time.getRight() <= meta.getWidth() - meta.getPaddingEnd());
-            open(root, "图标库");
-            settleMotion();
-            layoutRoot(root, width, height);
-            var summary = enclosingCard(text(root, "更新状态"));
-            var detail = enclosingCard(text(root, "下载线路"));
-            assertNotSame(summary, detail);
-            assertSame(detail, enclosingCard(text(root, "更新记录")));
-            assertSame(detail, enclosingCard(text(root, "上次成功")));
-            assertSame(detail, enclosingCard(text(root, "上次尝试")));
-            assertTrue(text(root, "更新图标库").getMeasuredHeight() > 0);
-            assertTrue(text(root, "下载线路").getMeasuredWidth() > 0);
-        } finally {
-            controller.pause().stop().destroy();
-            org.robolectric.RuntimeEnvironment.setFontScale(1f);
-        }
+            activity.onBackPressed();go(root,"通知图标");show(root,"刚刚");
+            var time=LegacySettingsProbe.bounds(root,"刚刚");
+            assertTrue(time.width()>0);assertEquals(1,LegacySettingsProbe.lineCount(root,"刚刚"));
+            assertTrue(time.right<=root.getWidth()-10*activity.getResources().getDisplayMetrics().density);
+            go(root,"图标库");show(root,"更新状态","下载线路","更新记录","上次成功","上次尝试");
+            order(root,"更新状态","下载线路","更新记录","上次成功","上次尝试");
+            assertTrue(LegacySettingsProbe.bounds(root,"更新图标库").height()>0);
+            assertTrue(LegacySettingsProbe.bounds(root,"下载线路").width()>0);
+        }finally{controller.pause().stop().destroy();org.robolectric.RuntimeEnvironment.setFontScale(1f);}
     }
 
     @Test public void aboutRestoresOriginalBrandAndSingleAcknowledgmentsCard() {
-        var controller = Robolectric.buildActivity(ReleaseActivity.class);
-        var activity = controller.get();
-        activity.getPreferences(0).edit().putInt("release_console_tab", 3).commit();
-        controller.setup();
-        try {
-            var root = activity.getWindow().getDecorView();
-            open(root, "关于");
-            settleMotion();
-            var ui = new ReleaseUi(activity);
-            var brand = (ViewGroup) text(root, "OPush").getParent();
-            assertEquals(ui.dp(24), brand.getPaddingTop());
-            assertEquals(ui.dp(24), brand.getPaddingBottom());
-            assertTrue(brand.getChildAt(0) instanceof android.widget.ImageView);
-            assertEquals(ui.dp(72), brand.getChildAt(0).getLayoutParams().width);
-            assertEquals(ui.dp(72), brand.getChildAt(0).getLayoutParams().height);
-            var summary = enclosingCard(text(root, "版本"));
-            assertEquals(ui.dp(16), summary.getPaddingTop());
-            assertEquals(ui.dp(4), summary.getPaddingBottom());
-            assertSame(summary, enclosingCard(text(root, "兼容 SDK 版本")));
-            assertSame(summary, enclosingCard(text(root, "项目主页")));
-            assertNotNull(text(root, "致谢"));
-            assertSame(enclosingCard(text(root, "NihilityT/MiPushFramework")),
-                    enclosingCard(text(root, "Geist")));
-            assertNull(text(root, "设计与组件"));
-        } finally {
-            controller.pause().stop().destroy();
-        }
+        var controller=Robolectric.buildActivity(ReleaseActivity.class);
+        var activity=controller.get();activity.getPreferences(0).edit().putInt("release_console_tab",3).commit();controller.setup();
+        try{
+            var root=activity.getWindow().getDecorView();go(root,"关于");show(root,"OPush","版本","兼容 SDK 版本","项目主页","致谢","MiPushFramework","Geist","OPPO Sans");hide(root,"界面字体","OPPO Sans 4.0");
+            hide(root,"设计与组件");
+            assertTrue(LegacySettingsProbe.closerGroup(root,"版本","兼容 SDK 版本","Geist"));
+            assertTrue(LegacySettingsProbe.closerGroup(root,"MiPushFramework","Geist","项目主页"));
+            order(root,"OPush","版本","兼容 SDK 版本","项目主页","致谢","Geist","MiPushFramework","OPPO Sans");
+            float dp=activity.getResources().getDisplayMetrics().density;
+            assertEquals(root.getWidth()/2f,LegacySettingsProbe.bounds(root,"OPush").centerX(),3*dp);
+            assertTrue(LegacySettingsProbe.bounds(root,"版本").top-LegacySettingsProbe.bounds(root,"OPush").bottom>=24*dp);
+        }finally{controller.pause().stop().destroy();}
     }
 
     @Test @Config(qualifiers = "w450dp-h800dp-notnight")
     public void themePreviewTilesAreExclusiveAndPersistSelectionThroughTheSettingsEntry() {
-        var controller = Robolectric.buildActivity(ReleaseActivity.class);
-        var activity = controller.get();
-        activity.getPreferences(0).edit().putInt("release_console_tab", 3).commit();
-        ReleaseAppearance.set(activity, ReleaseAppearance.Mode.SYSTEM);
-        controller.setup();
-        try {
-            var root = activity.getWindow().getDecorView();
-            open(root, "外观");
-            settleMotion();
-            layoutRoot(root, Math.round(450 * activity.getResources().getDisplayMetrics().density),
-                    Math.round(800 * activity.getResources().getDisplayMetrics().density));
-            var system = (android.widget.RadioButton) text(root, "跟随系统");
-            var group = (android.widget.RadioGroup) system.getParent();
-            assertEquals(android.widget.RadioGroup.HORIZONTAL, group.getOrientation());
-            for (int i = 0; i < group.getChildCount(); i++) {
-                var option = (android.widget.RadioButton) group.getChildAt(i);
-                var image = option.getCompoundDrawablesRelative()[1];
-                assertNotNull(image);
-                assertEquals(.86f, image.getBounds().height() / (float) image.getBounds().width(), .02f);
+        var controller=Robolectric.buildActivity(ReleaseActivity.class);
+        var activity=controller.get();activity.getPreferences(0).edit().putInt("release_console_tab",3).commit();
+        ReleaseAppearance.set(activity,ReleaseAppearance.Mode.SYSTEM);controller.setup();
+        try{
+            var root=activity.getWindow().getDecorView();go(root,"外观");
+            assertEquals(Boolean.TRUE,LegacySettingsProbe.selected(root,"跟随系统"));
+            var system=LegacySettingsProbe.actionBounds(root,"跟随系统");
+            for(var label:new String[]{"跟随系统","浅色","深色"}){
+                LegacySettingsProbe.assertRadio(root,label);
+                var tile=LegacySettingsProbe.actionBounds(root,label);
+                assertEquals(system.top,tile.top,1f);assertEquals(system.width(),tile.width(),2f);
+                var mode=java.util.Arrays.stream(ReleaseAppearance.Mode.values()).filter(m->m.label.equals(label)).findFirst().orElseThrow();
+                var art=LegacySettingsProbe.tagBounds(root,"classic_theme_preview_"+mode.name());
+                assertEquals(.86f,art.height()/art.width(),.02f);
+                assertTrue(art.bottom<=LegacySettingsProbe.bounds(root,label).top);
             }
-            var dark = (android.widget.RadioButton) text(root, "深色");
-            dark.performClick();
-            assertEquals(ReleaseAppearance.Mode.DARK, ReleaseAppearance.get(activity));
-            assertTrue(dark.isChecked());
-            assertFalse(system.isChecked());
-        } finally {
-            controller.pause().stop().destroy();
-        }
+            go(root,"深色");assertEquals(ReleaseAppearance.Mode.DARK,ReleaseAppearance.get(activity));
+            // Appearance recreates the Activity instead of mutating a detached old radio.
+            assertEquals(ReleaseAppearance.Mode.DARK,ReleaseAppearance.get(org.robolectric.RuntimeEnvironment.getApplication()));
+            controller.recreate();sync();var newRoot=controller.get().getWindow().getDecorView();
+            assertEquals(Boolean.TRUE,LegacySettingsProbe.selected(newRoot,"深色"));
+            assertEquals(Boolean.FALSE,LegacySettingsProbe.selected(newRoot,"跟随系统"));
+        }finally{controller.pause().stop().destroy();}
     }
 
     private static void assertGithubLink(ReleaseActivity activity, View root, String title, String path) {
@@ -482,460 +386,160 @@ public class ReleaseSettingsLayoutTest {
     }
 
     @Test public void regionPickerStagesChangesUntilSaved() {
-        var controller = Robolectric.buildActivity(ReleaseActivity.class);
-        var activity = controller.get();
-        prepareRegionSettings(activity);
-        controller.setup();
-        try {
-            var root = activity.getWindow().getDecorView();
-            open(root, "高级设置");
-            settleMotion();
-            var previousDialog = org.robolectric.shadows.ShadowDialog.getLatestDialog();
-            assertNull(regionOption(root, "中国大陆"));
-            open(root, "推送区域");
-            settleMotion();
-            assertSame(previousDialog, org.robolectric.shadows.ShadowDialog.getLatestDialog());
-            assertEquals("已展开", regionHeader(root).getStateDescription());
-            assertNull(text(root, "切换区域后需重新登记设备。"));
-            assertNull(text(root, "保存"));
-            for (var region : ServiceRegion.Selection.values()) {
-                var radio = regionOption(root, region.label);
-                assertNotNull(region.label, radio);
-                assertEquals(region == ServiceRegion.Selection.CHINA, radio.isChecked());
-                checkRegionOptionSemantics(radio);
+        var controller=Robolectric.buildActivity(ReleaseActivity.class);var activity=controller.get();
+        prepareRegionSettings(activity);controller.setup();
+        try{
+            var root=activity.getWindow().getDecorView();go(root,"高级设置");
+            var previousDialog=org.robolectric.shadows.ShadowDialog.getLatestDialog();
+            assertFalse(LegacySettingsProbe.radio(root,"中国大陆"));go(root,"推送区域");
+            assertSame(previousDialog,org.robolectric.shadows.ShadowDialog.getLatestDialog());
+            assertEquals("已展开",LegacySettingsProbe.state(root,"推送区域"));
+            hide(root,"切换区域后需重新登记设备。","保存");
+            for(var region:ServiceRegion.Selection.values()){
+                show(root,region.label);
+                assertEquals(region==ServiceRegion.Selection.CHINA,LegacySettingsProbe.selected(root,region.label));
+                assertTrue(LegacySettingsProbe.radio(root,region.label));
             }
-            var europe = regionOption(root, "欧洲");
-            europe.performClick();
-            assertEquals(ServiceRegion.Selection.CHINA, ServiceRegion.selection(activity));
-            assertNull(text(root, "切换区域后需重新登记设备。"));
-            assertNotNull(text(root, "保存"));
-
-            // A timed update and an explicit refresh keep the actual option views and draft.
-            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(
-                    java.time.Duration.ofMillis(1700));
-            org.robolectric.util.ReflectionHelpers.callInstanceMethod(activity, "render");
-            assertSame(europe, regionOption(root, "欧洲"));
-            assertTrue(europe.isChecked());
-            assertAdvancedGroups(root);
-            assertEquals(ServiceRegion.Selection.CHINA, ServiceRegion.selection(activity));
-            text(root, "取消").performClick();
-            settleMotion();
-            assertNull(regionOption(root, "欧洲"));
-            assertEquals("已折叠", regionHeader(root).getStateDescription());
-
-            open(root, "推送区域");
-            settleMotion();
-            assertTrue(regionOption(root, "中国大陆").isChecked());
-            regionOption(root, "海外").performClick();
-            regionOption(root, "欧洲").performClick();
-            var overseas = regionOption(root, "海外");
-            europe = regionOption(root, "欧洲");
-            assertFalse(overseas.isChecked());
-            assertTrue(europe.isChecked());
-            settleMotion();
-            checkRegionOptionSemantics(overseas);
-            checkRegionOptionSemantics(europe);
-
-            // Choosing the original selection makes the extra actions disappear.
-            regionOption(root, "中国大陆").performClick();
-            settleMotion();
-            assertNull(text(root, "保存"));
-            regionOption(root, "欧洲").performClick();
-            text(root, "保存").performClick();
-            settleMotion();
-            assertNull(regionOption(root, "欧洲"));
-            assertEquals(ServiceRegion.Selection.EUROPE, ServiceRegion.selection(activity));
-            assertTrue(regionHeader(root).getContentDescription().toString().contains("欧洲"));
-            open(root, "推送区域");
-            settleMotion();
-            assertTrue(regionOption(root, "欧洲").isChecked());
-            open(root, "推送区域");
-            settleMotion();
-        } finally {
-            controller.pause().stop().destroy();
-        }
+            select(root,"欧洲");assertEquals(ServiceRegion.Selection.CHINA,ServiceRegion.selection(activity));
+            hide(root,"切换区域后需重新登记设备。");show(root,"保存");
+            int id=LegacySettingsProbe.radioId(root,"欧洲");
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(1700));
+            org.robolectric.util.ReflectionHelpers.callInstanceMethod(activity,"render");sync();
+            assertEquals(id,LegacySettingsProbe.radioId(root,"欧洲"));
+            assertEquals(Boolean.TRUE,LegacySettingsProbe.selected(root,"欧洲"));
+            assertAdvancedGroups(root);assertEquals(ServiceRegion.Selection.CHINA,ServiceRegion.selection(activity));
+            go(root,"取消");hide(root,"欧洲");assertEquals("已折叠",LegacySettingsProbe.state(root,"推送区域"));
+            go(root,"推送区域");assertEquals(Boolean.TRUE,LegacySettingsProbe.selected(root,"中国大陆"));
+            select(root,"海外");select(root,"欧洲");assertEquals(Boolean.FALSE,LegacySettingsProbe.selected(root,"海外"));
+            select(root,"中国大陆");hide(root,"保存");select(root,"欧洲");go(root,"保存");
+            hide(root,"保存");assertEquals(ServiceRegion.Selection.EUROPE,ServiceRegion.selection(activity));
+            go(root,"推送区域");assertEquals(Boolean.TRUE,LegacySettingsProbe.selected(root,"欧洲"));go(root,"推送区域");
+        }finally{controller.pause().stop().destroy();}
     }
 
     @Test public void regionPickerDropsDraftOnCollapseOrPageExit() {
-        var controller = Robolectric.buildActivity(ReleaseActivity.class);
-        var activity = controller.get();
-        prepareRegionSettings(activity);
-        controller.setup();
-        try {
-            var root = activity.getWindow().getDecorView();
-            open(root, "高级设置");
-            settleMotion();
-            open(root, "推送区域");
-            settleMotion();
-            regionOption(root, "欧洲").performClick();
-            open(root, "推送区域");
-            settleMotion();
-            assertNull(regionOption(root, "欧洲"));
-            assertEquals(ServiceRegion.Selection.CHINA, ServiceRegion.selection(activity));
-            open(root, "推送区域");
-            settleMotion();
-            assertTrue(regionOption(root, "中国大陆").isChecked());
-            regionOption(root, "海外").performClick();
-            activity.onBackPressed();
-            settleMotion();
-            open(root, "高级设置");
-            settleMotion();
-            assertNull(regionOption(root, "海外"));
-            open(root, "推送区域");
-            settleMotion();
-            assertTrue(regionOption(root, "中国大陆").isChecked());
-            regionOption(root, "欧洲").performClick();
-            org.robolectric.util.ReflectionHelpers.callInstanceMethod(activity, "switchTab",
-                    org.robolectric.util.ReflectionHelpers.ClassParameter.from(int.class, 0));
-            settleMotion();
-            open(root, "设置");
-            settleMotion();
-            open(root, "高级设置");
-            settleMotion();
-            assertNull(regionOption(root, "欧洲"));
-            open(root, "推送区域");
-            settleMotion();
-            assertTrue(regionOption(root, "中国大陆").isChecked());
-            assertEquals(ServiceRegion.Selection.CHINA, ServiceRegion.selection(activity));
-            open(root, "推送区域");
-            settleMotion();
-        } finally {
-            controller.pause().stop().destroy();
-        }
+        var controller=Robolectric.buildActivity(ReleaseActivity.class);var activity=controller.get();
+        prepareRegionSettings(activity);controller.setup();
+        try{
+            var root=activity.getWindow().getDecorView();go(root,"高级设置","推送区域");select(root,"欧洲");go(root,"推送区域");
+            hide(root,"欧洲");assertEquals(ServiceRegion.Selection.CHINA,ServiceRegion.selection(activity));
+            go(root,"推送区域");assertEquals(Boolean.TRUE,LegacySettingsProbe.selected(root,"中国大陆"));select(root,"海外");
+            activity.onBackPressed();go(root,"高级设置");hide(root,"海外");go(root,"推送区域");
+            assertEquals(Boolean.TRUE,LegacySettingsProbe.selected(root,"中国大陆"));select(root,"欧洲");
+            org.robolectric.util.ReflectionHelpers.callInstanceMethod(activity,"switchTab",org.robolectric.util.ReflectionHelpers.ClassParameter.from(int.class,0));
+            go(root,"设置","高级设置");hide(root,"欧洲");go(root,"推送区域");
+            assertEquals(Boolean.TRUE,LegacySettingsProbe.selected(root,"中国大陆"));
+            assertEquals(ServiceRegion.Selection.CHINA,ServiceRegion.selection(activity));go(root,"推送区域");
+        }finally{controller.pause().stop().destroy();}
     }
 
     @Test public void regionPickerRetainsDraftAfterEnrollmentConflictAndRetries() {
-        var controller = Robolectric.buildActivity(ReleaseActivity.class);
-        var activity = controller.get();
+        var controller=Robolectric.buildActivity(ReleaseActivity.class);var activity=controller.get();
         prepareRegionSettings(activity);
-        var running = org.robolectric.util.ReflectionHelpers
-                .<java.util.concurrent.atomic.AtomicBoolean>getStaticField(ReleaseSetup.class, "running");
+        var running=org.robolectric.util.ReflectionHelpers.<java.util.concurrent.atomic.AtomicBoolean>getStaticField(ReleaseSetup.class,"running");
         controller.setup();
-        try {
-            var root = activity.getWindow().getDecorView();
-            open(root, "高级设置");
-            settleMotion();
-            open(root, "推送区域");
-            settleMotion();
-            var europe = regionOption(root, "欧洲");
-            europe.performClick();
-            running.set(true);
-            text(root, "保存").performClick();
-            settleMotion();
-            assertNotNull(text(root, "正在登记设备，请稍后再试"));
-            assertSame(europe, regionOption(root, "欧洲"));
-            assertTrue(europe.isChecked());
-            assertEquals(ServiceRegion.Selection.CHINA, ServiceRegion.selection(activity));
-            org.robolectric.util.ReflectionHelpers.callInstanceMethod(activity, "render");
-            assertNotNull(text(root, "正在登记设备，请稍后再试"));
-            assertSame(europe, regionOption(root, "欧洲"));
-            running.set(false);
-            text(root, "保存").performClick();
-            settleMotion();
-            assertEquals(ServiceRegion.Selection.EUROPE, ServiceRegion.selection(activity));
-            assertNull(regionOption(root, "欧洲"));
-        } finally {
-            running.set(false);
-            controller.pause().stop().destroy();
-        }
+        try{
+            var root=activity.getWindow().getDecorView();go(root,"高级设置","推送区域");select(root,"欧洲");
+            int id=LegacySettingsProbe.radioId(root,"欧洲");running.set(true);go(root,"保存");
+            show(root,"正在登记设备，请稍后再试");assertEquals(id,LegacySettingsProbe.radioId(root,"欧洲"));
+            assertEquals(Boolean.TRUE,LegacySettingsProbe.selected(root,"欧洲"));
+            assertEquals(ServiceRegion.Selection.CHINA,ServiceRegion.selection(activity));
+            org.robolectric.util.ReflectionHelpers.callInstanceMethod(activity,"render");show(root,"正在登记设备，请稍后再试");
+            assertEquals(id,LegacySettingsProbe.radioId(root,"欧洲"));
+            running.set(false);go(root,"保存");assertEquals(ServiceRegion.Selection.EUROPE,ServiceRegion.selection(activity));hide(root,"保存");
+        }finally{running.set(false);controller.pause().stop().destroy();}
     }
 
     @Test @Config(qualifiers = "w320dp-h568dp-night")
     public void regionPickerUsesParentScrollAndComfortableTargetsInSmallDarkLayout() {
         org.robolectric.RuntimeEnvironment.setFontScale(1.6f);
-        var controller = Robolectric.buildActivity(ReleaseActivity.class);
-        var activity = controller.get();
-        prepareRegionSettings(activity);
-        controller.setup();
-        try {
-            var root = activity.getWindow().getDecorView();
-            open(root, "高级设置");
-            settleMotion();
-            open(root, "推送区域");
-            settleMotion();
-            var europe = regionOption(root, "欧洲");
-            europe.performClick();
-            settleMotion();
-            int width = Math.round(320 * activity.getResources().getDisplayMetrics().density);
-            int height = Math.round(568 * activity.getResources().getDisplayMetrics().density);
-            root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
-            root.layout(0, 0, width, height);
-            assertTrue(android.graphics.Color.luminance(activity.getColor(R.color.opush_ground_soft)) < .03);
-            assertEquals(activity.getColor(R.color.opush_ink), europe.getCurrentTextColor());
-            for (var choice : ServiceRegion.Selection.values()) {
-                var row = regionOption(root, choice.label);
-                assertNotNull(row);
-                assertTrue(row.getMeasuredHeight() >= Math.round(48 * activity.getResources().getDisplayMetrics().density));
-                assertTrue(row.getMeasuredWidth() >= Math.round(48 * activity.getResources().getDisplayMetrics().density));
-                checkRegionOptionSemantics(row);
-            }
-            var scroll = org.robolectric.util.ReflectionHelpers
-                    .<android.widget.ScrollView>getField(activity, "scroll");
-            var save = text(root, "保存");
-            assertNotNull(save);
-            assertTrue(save.getMeasuredHeight() > 0);
-            var parent = save.getParent();
-            while (parent != null && parent != scroll) parent = parent.getParent();
-            assertSame(scroll, parent);
-            var group = (android.widget.RadioGroup) europe.getParent();
-            var viewport = (android.widget.HorizontalScrollView) group.getParent();
-            assertTrue(group.getMeasuredWidth() > viewport.getMeasuredWidth());
-            assertTrue(viewport.canScrollHorizontally(1));
-            viewport.scrollTo(group.getMeasuredWidth(), 0);
-            int offset = viewport.getScrollX();
-            assertTrue(offset > 0);
-            org.robolectric.util.ReflectionHelpers.callInstanceMethod(activity, "render");
-            assertSame(europe, regionOption(root, "欧洲"));
-            assertEquals(offset, viewport.getScrollX());
-        } finally {
-            controller.pause().stop().destroy();
-            org.robolectric.RuntimeEnvironment.setFontScale(1f);
-        }
+        var controller=Robolectric.buildActivity(ReleaseActivity.class);var activity=controller.get();
+        prepareRegionSettings(activity);controller.setup();
+        try{
+            var root=activity.getWindow().getDecorView();go(root,"高级设置","推送区域");
+            assertTrue(android.graphics.Color.luminance(activity.getColor(R.color.opush_ground_soft))<.03);
+            assertEquals(Boolean.TRUE,LegacySettingsProbe.selected(root,"中国大陆"));
+            for(var region:ServiceRegion.Selection.values())assertTrue(LegacySettingsProbe.radio(root,region.label));
+            assertTrue(LegacySettingsProbe.scroll(root,true,150f));sync();
+            var offset=LegacySettingsProbe.horizontalScroll(root);assertNotNull(offset);assertTrue(offset>0);
+            LegacySettingsProbe.assertRadio(root,"欧洲");select(root,"欧洲");show(root,"保存");
+            assertTrue(LegacySettingsProbe.bounds(root,"保存").height()>0);
+            org.robolectric.util.ReflectionHelpers.callInstanceMethod(activity,"render");sync();
+            assertEquals(offset,LegacySettingsProbe.horizontalScroll(root));
+            assertEquals(Boolean.TRUE,LegacySettingsProbe.selected(root,"欧洲"));
+        }finally{controller.pause().stop().destroy();org.robolectric.RuntimeEnvironment.setFontScale(1f);}
     }
 
     @Test @Config(qualifiers = "w450dp-h800dp-notnight")
     public void regionPickerPlacesFourLocalIconsInOneRowAtNormalWidth() {
-        var controller = Robolectric.buildActivity(ReleaseActivity.class);
-        var activity = controller.get();
-        prepareRegionSettings(activity);
-        controller.setup();
-        try {
-            var root = activity.getWindow().getDecorView();
-            open(root, "高级设置");
-            settleMotion();
-            open(root, "推送区域");
-            settleMotion();
-            int width = Math.round(450 * activity.getResources().getDisplayMetrics().density);
-            int height = Math.round(800 * activity.getResources().getDisplayMetrics().density);
-            root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
-            root.layout(0, 0, width, height);
-            assertEquals(R.drawable.ic_region_automatic, ReleaseSettings.regionIcon(ServiceRegion.Selection.AUTOMATIC));
-            assertEquals(R.drawable.ic_region_china, ReleaseSettings.regionIcon(ServiceRegion.Selection.CHINA));
-            assertEquals(R.drawable.ic_region_overseas, ReleaseSettings.regionIcon(ServiceRegion.Selection.OVERSEAS));
-            assertEquals(R.drawable.ic_region_europe, ReleaseSettings.regionIcon(ServiceRegion.Selection.EUROPE));
-            var first = regionOption(root, "自动");
-            var group = (android.widget.RadioGroup) first.getParent();
-            var viewport = (android.widget.HorizontalScrollView) group.getParent();
-            assertEquals(4, group.getChildCount());
-            assertFalse(viewport.canScrollHorizontally(1));
-            int previousRight = -1;
-            for (var region : ServiceRegion.Selection.values()) {
-                var row = regionOption(root, region.label);
-                checkRegionOptionSemantics(row);
-                assertSame(group, row.getParent());
-                assertEquals(first.getTop(), row.getTop());
-                assertTrue(row.getLeft() > previousRight);
-                assertTrue(Math.abs(first.getWidth() - row.getWidth()) <= 1);
-                previousRight = row.getRight();
+        var controller=Robolectric.buildActivity(ReleaseActivity.class);var activity=controller.get();
+        prepareRegionSettings(activity);controller.setup();
+        try{
+            var root=activity.getWindow().getDecorView();go(root,"高级设置","推送区域");
+            assertEquals(R.drawable.ic_region_automatic,ReleaseSettings.regionIcon(ServiceRegion.Selection.AUTOMATIC));
+            assertEquals(R.drawable.ic_region_china,ReleaseSettings.regionIcon(ServiceRegion.Selection.CHINA));
+            assertEquals(R.drawable.ic_region_overseas,ReleaseSettings.regionIcon(ServiceRegion.Selection.OVERSEAS));
+            assertEquals(R.drawable.ic_region_europe,ReleaseSettings.regionIcon(ServiceRegion.Selection.EUROPE));
+            var first=LegacySettingsProbe.radioBounds(root,"自动");float previous=-1;
+            for(var region:ServiceRegion.Selection.values()){
+                LegacySettingsProbe.assertRadio(root,region.label);var b=LegacySettingsProbe.radioBounds(root,region.label);
+                assertEquals(first.top,b.top,1f);assertTrue(b.left>previous);assertEquals(first.width(),b.width(),2f);
+                previous=b.right;
             }
-            assertTrue(previousRight <= viewport.getWidth());
-        } finally {
-            controller.pause().stop().destroy();
-        }
+            assertTrue(previous<=root.getWidth());assertNull(LegacySettingsProbe.horizontalScroll(root));
+        }finally{controller.pause().stop().destroy();}
     }
 
     @Test public void regionMotionReversesWithoutRecreatingOptionsAndDoesNotReplayOnRefresh() throws Exception {
-        var animator = android.animation.ValueAnimator.class;
-        var getScale = animator.getDeclaredMethod("getDurationScale");
-        var setScale = animator.getDeclaredMethod("setDurationScale", float.class);
-        getScale.setAccessible(true);
-        setScale.setAccessible(true);
-        float originalScale = (float) getScale.invoke(null);
-        boolean originalPaused = org.robolectric.shadows.ShadowChoreographer.isPaused();
-        var originalFrameDelay = org.robolectric.shadows.ShadowChoreographer.getFrameDelay();
-        var controller = Robolectric.buildActivity(ReleaseActivity.class);
-        var activity = controller.get();
-        prepareRegionSettings(activity);
-        controller.setup();
-        try {
-            var root = activity.getWindow().getDecorView();
-            open(root, "高级设置");
-            settleMotion();
-            var settings = org.robolectric.util.ReflectionHelpers.<ReleaseSettings>getField(activity, "settings");
-            View body = org.robolectric.util.ReflectionHelpers.getField(settings, "regionBody");
-            View footer = org.robolectric.util.ReflectionHelpers.getField(settings, "regionFooter");
-            View arrow = org.robolectric.util.ReflectionHelpers.getField(settings, "regionChevron");
-            var looper = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper());
-            int width = Math.round(450 * activity.getResources().getDisplayMetrics().density);
-            int height = Math.round(800 * activity.getResources().getDisplayMetrics().density);
-            layoutRoot(root, width, height);
-            android.provider.Settings.Global.putFloat(activity.getContentResolver(),
-                    android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f);
-            org.robolectric.shadows.ShadowChoreographer.setPaused(true);
-            org.robolectric.shadows.ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(16));
-            setScale.invoke(null, 1f);
-            assertEquals(View.GONE, body.getVisibility());
-            assertEquals(0f, arrow.getRotation(), .01f);
-            open(root, "推送区域");
-            var europe = regionOption(root, "欧洲");
-            assertNotNull(europe);
-            looper.idleFor(java.time.Duration.ofMillis(80));
-            layoutRoot(root, width, height);
-            float opening = arrow.getRotation();
-            int partialHeight = body.getMeasuredHeight();
-            assertTrue("arrow is in motion: " + opening, opening > 0 && opening < 180);
-            assertTrue(partialHeight > 0);
-            org.robolectric.util.ReflectionHelpers.callInstanceMethod(activity, "render");
-            assertSame(body, org.robolectric.util.ReflectionHelpers.getField(settings, "regionBody"));
-            assertSame(europe, regionOption(root, "欧洲"));
-            assertEquals(opening, arrow.getRotation(), .01f);
-            open(root, "推送区域");
-            assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS,
-                    body.getImportantForAccessibility());
-            assertEquals(opening, arrow.getRotation(), .01f);
-            var reverse = org.robolectric.util.ReflectionHelpers
-                    .<android.animation.ValueAnimator>getField(body, "animator");
-            assertNotNull(reverse);
-            reverse.setCurrentPlayTime(reverse.getDuration() / 2);
-            float closing = arrow.getRotation();
-            assertTrue("reverse from " + opening + " to " + closing, closing < opening && closing > 0);
-            open(root, "推送区域");
-            endRegionAnimator(body);
-            layoutRoot(root, width, height);
-            assertEquals(180f, arrow.getRotation(), .01f);
-            assertTrue(body.getMeasuredHeight() > partialHeight);
-            assertSame(europe, regionOption(root, "欧洲"));
-            assertEquals(View.GONE, footer.getVisibility());
-
-            europe.performClick();
-            assertEquals(View.VISIBLE, footer.getVisibility());
-            var actionMotion = org.robolectric.util.ReflectionHelpers
-                    .<android.animation.ValueAnimator>getField(footer, "animator");
-            assertNotNull(actionMotion);
-            actionMotion.setCurrentPlayTime(actionMotion.getDuration() / 2);
-            layoutRoot(root, width, height);
-            int partialFooter = footer.getMeasuredHeight();
-            assertTrue(partialFooter > 0);
-            var save = text(root, "保存");
-            regionOption(root, "海外").performClick();
-            assertSame(save, text(root, "保存"));
-            endRegionAnimator(footer);
-            endRegionAnimator(regionOption(root, "海外"));
-            endRegionAnimator(europe);
-            layoutRoot(root, width, height);
-            assertTrue(footer.getMeasuredHeight() >= partialFooter);
-            checkRegionOptionSemantics(regionOption(root, "海外"));
-            checkRegionOptionSemantics(europe);
-            regionOption(root, "中国大陆").performClick();
-            var hideActions = org.robolectric.util.ReflectionHelpers
-                    .<android.animation.ValueAnimator>getField(footer, "animator");
-            assertNotNull(hideActions);
-            hideActions.setCurrentPlayTime(hideActions.getDuration() / 3);
-            assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS,
-                    footer.getImportantForAccessibility());
-            europe.performClick();
-            endRegionAnimator(footer);
-            assertSame(save, text(root, "保存"));
-            assertTrue(europe.isChecked());
-            assertEquals(ServiceRegion.Selection.CHINA, ServiceRegion.selection(activity));
-            text(root, "取消").performClick();
-            endRegionAnimator(body);
-            assertEquals(View.GONE, body.getVisibility());
-            assertEquals(0f, arrow.getRotation(), .01f);
-            org.robolectric.util.ReflectionHelpers.callInstanceMethod(activity, "render");
-            assertSame(body, org.robolectric.util.ReflectionHelpers.getField(settings, "regionBody"));
-            open(root, "推送区域");
-            endRegionAnimator(body);
-            assertSame(europe, regionOption(root, "欧洲"));
-            assertTrue(regionOption(root, "中国大陆").isChecked());
-            assertEquals(View.GONE, footer.getVisibility());
-            open(root, "推送区域");
-            activity.onBackPressed();
-            settleMotion();
-            assertNull(regionOption(root, "欧洲"));
-            assertNull(org.robolectric.util.ReflectionHelpers.getField(settings, "regionBody"));
-        } finally {
-            controller.pause().stop().destroy();
-            setScale.invoke(null, originalScale);
-            org.robolectric.shadows.ShadowChoreographer.setPaused(originalPaused);
-            org.robolectric.shadows.ShadowChoreographer.setFrameDelay(originalFrameDelay);
-        }
+        var controller=Robolectric.buildActivity(ReleaseActivity.class);var activity=controller.get();
+        prepareRegionSettings(activity);controller.setup();
+        try{
+            var root=activity.getWindow().getDecorView();go(root,"高级设置");
+            android.provider.Settings.Global.putFloat(activity.getContentResolver(),android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,1f);
+            float collapsed=LegacySettingsProbe.bounds(root,"通知委托").top;
+            clock.manual(true);
+            clock.tapLabel("推送区域");clock.advance(80);
+            float partial=LegacySettingsProbe.bounds(root,"通知委托").top;
+            int id=LegacySettingsProbe.radioId(root,"欧洲");assertTrue(id>0);
+            org.robolectric.util.ReflectionHelpers.callInstanceMethod(activity,"render");clock.advance(16);
+            assertEquals(id,LegacySettingsProbe.radioId(root,"欧洲"));
+            clock.tapLabel("推送区域");clock.advance(80);
+            float reversing=LegacySettingsProbe.bounds(root,"通知委托").top;
+            assertTrue("Reversal starts at current geometry",reversing<=partial+48);
+            clock.tapLabel("推送区域");clock.advance(400);
+            float expanded=LegacySettingsProbe.bounds(root,"通知委托").top;
+            assertTrue(expanded>collapsed);assertTrue(expanded>=partial);assertEquals(id,LegacySettingsProbe.radioId(root,"欧洲"));
+            clock.manual(false);sync();hide(root,"保存");
+            select(root,"欧洲");show(root,"保存");int save=ConsoleSemantics.id(root,"保存");
+            select(root,"海外");assertEquals(save,ConsoleSemantics.id(root,"保存"));
+            select(root,"中国大陆");hide(root,"保存");
+            select(root,"欧洲");assertEquals(ServiceRegion.Selection.CHINA,ServiceRegion.selection(activity));
+            go(root,"取消");hide(root,"欧洲","保存");
+            assertEquals(collapsed,LegacySettingsProbe.bounds(root,"通知委托").top,2f);
+            org.robolectric.util.ReflectionHelpers.callInstanceMethod(activity,"render");sync();hide(root,"欧洲");
+            go(root,"推送区域");assertEquals(Boolean.TRUE,LegacySettingsProbe.selected(root,"中国大陆"));hide(root,"保存");
+            activity.onBackPressed();hide(root,"欧洲");
+        }finally{clock.manual(false);controller.pause().stop().destroy();}
     }
 
     @Test public void regionMotionSnapsToFinalStateWhenSystemAnimationsAreDisabled() {
-        var controller = Robolectric.buildActivity(ReleaseActivity.class);
-        var activity = controller.get();
-        prepareRegionSettings(activity);
-        android.provider.Settings.Global.putFloat(activity.getContentResolver(),
-                android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 0f);
-        controller.setup();
-        try {
-            var root = activity.getWindow().getDecorView();
-            open(root, "高级设置");
-            var settings = org.robolectric.util.ReflectionHelpers.<ReleaseSettings>getField(activity, "settings");
-            View body = org.robolectric.util.ReflectionHelpers.getField(settings, "regionBody");
-            View footer = org.robolectric.util.ReflectionHelpers.getField(settings, "regionFooter");
-            View arrow = org.robolectric.util.ReflectionHelpers.getField(settings, "regionChevron");
-            open(root, "推送区域");
-            assertEquals(180f, arrow.getRotation(), .01f);
-            assertEquals(View.VISIBLE, body.getVisibility());
-            var europe = regionOption(root, "欧洲");
-            europe.performClick();
-            assertEquals(View.VISIBLE, footer.getVisibility());
-            checkRegionOptionSemantics(europe);
-            checkRegionOptionSemantics(regionOption(root, "中国大陆"));
-            regionOption(root, "中国大陆").performClick();
-            assertEquals(View.GONE, footer.getVisibility());
-            open(root, "推送区域");
-            assertEquals(0f, arrow.getRotation(), .01f);
-            assertEquals(View.GONE, body.getVisibility());
-            assertEquals(ServiceRegion.Selection.CHINA, ServiceRegion.selection(activity));
-        } finally {
-            android.provider.Settings.Global.putFloat(activity.getContentResolver(),
-                    android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f);
-            controller.pause().stop().destroy();
-        }
-    }
-
-    private static void endRegionAnimator(View view) {
-        var animator = org.robolectric.util.ReflectionHelpers
-                .<android.animation.ValueAnimator>getField(view, "animator");
-        if (animator != null) animator.end();
-    }
-
-    private static void layoutRoot(View root, int width, int height) {
-        root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
-        root.layout(0, 0, width, height);
+        var controller=Robolectric.buildActivity(ReleaseActivity.class);var activity=controller.get();
+        prepareRegionSettings(activity);android.provider.Settings.Global.putFloat(activity.getContentResolver(),android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,0f);controller.setup();
+        try{
+            var root=activity.getWindow().getDecorView();go(root,"高级设置");clock.manual(true);clock.tapLabel("推送区域");clock.advance(32);
+            assertEquals("已展开",LegacySettingsProbe.state(root,"推送区域"));
+            assertEquals(Boolean.TRUE,LegacySettingsProbe.selected(root,"中国大陆"));
+            clock.tapRadio("欧洲");clock.advance(32);assertTrue(ConsoleSemantics.has(root,"保存"));
+            clock.tapRadio("中国大陆");clock.advance(32);assertFalse(ConsoleSemantics.has(root,"保存"));
+            clock.tapLabel("推送区域");clock.advance(32);assertEquals("已折叠",LegacySettingsProbe.state(root,"推送区域"));
+            assertFalse(LegacySettingsProbe.radio(root,"欧洲"));assertEquals(ServiceRegion.Selection.CHINA,ServiceRegion.selection(activity));
+        }finally{clock.manual(false);android.provider.Settings.Global.putFloat(activity.getContentResolver(),android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,1f);controller.pause().stop().destroy();}
     }
 
     private static void prepareRegionSettings(ReleaseActivity activity) {
         activity.getPreferences(0).edit().putInt("release_console_tab", 3).commit();
         activity.getSharedPreferences("enrollment_state", 0).edit()
                 .putString("region_selection", "CN").putString("service_region", "CN").commit();
-    }
-
-    private static android.widget.RadioButton regionOption(View root, String label) {
-        return (android.widget.RadioButton) find(root, view ->
-                view instanceof android.widget.RadioButton radio && label.contentEquals(radio.getText()));
-    }
-
-    private static View regionHeader(View root) {
-        return find(root, view -> view.isClickable() && view.getContentDescription() != null
-                && view.getContentDescription().toString().startsWith("推送区域，"));
-    }
-
-    private static void checkRegionOptionSemantics(android.widget.RadioButton radio) {
-        assertNull(radio.getButtonDrawable());
-        var group = (android.widget.RadioGroup) radio.getParent();
-        assertEquals(android.widget.RadioGroup.HORIZONTAL, group.getOrientation());
-        assertTrue(group.getParent() instanceof android.widget.HorizontalScrollView);
-        assertTrue(radio.getMinHeight() >= Math.round(48 * radio.getResources().getDisplayMetrics().density));
-        assertTrue(radio.isFocusable());
-        var icon = radio.getCompoundDrawablesRelative()[1];
-        assertNotNull(icon);
-        assertEquals(Math.round(42 * radio.getResources().getDisplayMetrics().density), icon.getBounds().width());
-        assertEquals(Math.round(28 * radio.getResources().getDisplayMetrics().density), icon.getBounds().height());
-        var fill = (android.graphics.drawable.LayerDrawable)
-                ((android.graphics.drawable.RippleDrawable) radio.getBackground()).getDrawable(0);
-        assertEquals(radio.isChecked() ? 255 : 0, fill.getDrawable(1).getAlpha());
-        var info = radio.createAccessibilityNodeInfo();
-        assertTrue(info.isCheckable());
-        assertEquals(radio.isChecked(), info.isChecked());
-        assertEquals("android.widget.RadioButton", radio.getAccessibilityClassName());
-        info.recycle();
     }
 
     @Test public void homeServiceSwitchControlsServiceState() {
@@ -947,15 +551,12 @@ public class ReleaseSettingsLayoutTest {
         controller.setup();
         try {
             var root = activity.getWindow().getDecorView();
-            var toggle = toggle(root, "推送服务");
-            assertNotNull(toggle);
-            assertTrue(toggle.isChecked());
-
-            toggle.performClick();
-
+            sync();assertEquals(Boolean.TRUE,ConsoleSemantics.checked(root,"推送服务"));
+            assertTrue(ConsoleSemantics.click(root,"推送服务"));
             assertFalse(activity.getSharedPreferences(ReleaseServiceController.STATE, 0)
                     .getBoolean("enabled", true));
-            assertFalse(((CompoundButton) toggle(root, "推送服务")).isChecked());
+            sync();
+            assertEquals(Boolean.FALSE,ConsoleSemantics.checked(root,"推送服务"));
         } finally {
             controller.pause().stop().destroy();
         }
@@ -966,17 +567,17 @@ public class ReleaseSettingsLayoutTest {
         controller.get().getPreferences(0).edit().putInt("release_console_tab", 3).commit();
         controller.setup();
         try {
-            open(controller.get().getWindow().getDecorView(), "通知图标", "图标库");
-            controller.recreate();
+            go(controller.get().getWindow().getDecorView(), "通知图标", "图标库");
+            controller.recreate();sync();
             var activity = controller.get();
             var root = activity.getWindow().getDecorView();
-            assertNotNull(text(root, "下载线路"));
-            open(root, "返回");
-            assertNotNull(text(root, "预览其他应用"));
-            assertNotNull(text(root, "推送通知预览"));
-            assertNull(text(root, "下载线路"));
-            activity.onBackPressed();
-            assertNotNull(text(root, "设备与权限"));
+            assertTrue(ConsoleSemantics.has(root, "下载线路"));
+            go(root, "返回");
+            assertTrue(ConsoleSemantics.has(root, "预览其他应用"));
+            assertTrue(ConsoleSemantics.has(root, "推送通知预览"));
+            assertFalse(ConsoleSemantics.has(root, "下载线路"));
+            activity.onBackPressed();sync();
+            assertTrue(ConsoleSemantics.has(root, "设备与权限"));
         } finally {
             controller.pause().stop().destroy();
         }
@@ -989,8 +590,8 @@ public class ReleaseSettingsLayoutTest {
                 return view.isClickable() && name != null
                         && (destination.contentEquals(name) || name.toString().startsWith(destination + "，"));
             });
-            assertNotNull(destination, target);
-            assertTrue(target.performClick());
+            if (target != null) assertTrue(destination,target.performClick());
+            else assertTrue("Missing clickable destination: " + destination,ConsoleSemantics.click(root,destination));
         }
     }
 
@@ -1008,19 +609,13 @@ public class ReleaseSettingsLayoutTest {
         return find(root, view -> value.contentEquals(displayedText(view)));
     }
 
-    private static CompoundButton toggle(View root, String value) {
-        var view = find(root, candidate -> candidate instanceof CompoundButton
-                && candidate.getContentDescription() != null
-                && candidate.getContentDescription().toString().startsWith(value + "，"));
-        return (CompoundButton) view;
-    }
-
     static int count(View view, String value) {
-        int total = value.contentEquals(displayedText(view)) ? 1 : 0;
-        if (view instanceof ViewGroup group) {
-            for (int index = 0; index < group.getChildCount(); index++)
-                total += count(group.getChildAt(index), value);
-        }
+        return countViews(view,value)+ConsoleSemantics.count(view,value);
+    }
+    private static int countViews(View view,String value){
+        if(view.getVisibility()!=View.VISIBLE)return 0;
+        int total=value.contentEquals(displayedText(view))?1:0;
+        if(view instanceof ViewGroup g)for(int i=0;i<g.getChildCount();i++)total+=countViews(g.getChildAt(i),value);
         return total;
     }
 

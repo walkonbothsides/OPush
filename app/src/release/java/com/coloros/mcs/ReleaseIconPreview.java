@@ -1,7 +1,6 @@
 package com.coloros.mcs;
 
 import android.app.Activity;
-import android.app.Dialog;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.view.Gravity;
@@ -49,7 +48,25 @@ final class ReleaseIconPreview {
         return backdrop;
     }
 
+    private Runnable stageChanged = () -> {};
+    void onStageChanged(Runnable listener){stageChanged=listener;}
+    record PreviewProjection(String name, boolean sample, Bitmap bitmap,Integer tint,String description) {}
+    PreviewProjection projection(){
+        return projection(NotificationIconCatalog.mode(activity));
+    }
+    PreviewProjection projection(NotificationIconCatalog.Mode mode){
+        if(sample==null) return new PreviewProjection(activity.getString(R.string.opush_name),false,null,null,"模拟通知图标");
+        int index=mode.ordinal();
+        Integer tint=null;
+        if(mode!=NotificationIconCatalog.Mode.APPLICATION)
+            tint=(mode==NotificationIconCatalog.Mode.ANIP && sample.catalogColor!=null
+                    && NotificationIconCatalog.colorizeEnabled(activity)) ? sample.catalogColor : ui.INK;
+        return new PreviewProjection(sampleName,true,sample.bitmaps[index],tint,
+                "模拟通知图标，"+LABELS[index]+"，"+sample.statuses[index]);
+    }
+
     void refreshStage() {
+        stageChanged.run();
         if (stage == null) return;
         var mode = NotificationIconCatalog.mode(activity);
         if (sample != null) {
@@ -146,7 +163,13 @@ final class ReleaseIconPreview {
             int scroll = listScroll.getScrollY();
             renderList[0].run();
             listScroll.post(() -> listScroll.scrollTo(0, scroll));
-            load(app.packageName(), state, notification, surface.dialog, opening);
+            load(app, opening, surface.dialog::isShowing, loaded -> {
+                state.catalogColor = loaded.catalogColor;
+                System.arraycopy(loaded.bitmaps, 0, state.bitmaps, 0, state.bitmaps.length);
+                System.arraycopy(loaded.statuses, 0, state.statuses, 0, state.statuses.length);
+                System.arraycopy(loaded.warnings, 0, state.warnings, 0, state.warnings.length);
+                update(state, notification);
+            });
         };
         renderList[0] = () -> {
             renderApps(list, search.getText().toString(), apps, selected[0], select);
@@ -334,8 +357,28 @@ final class ReleaseIconPreview {
         update(state, notification);
     }
 
-    private void load(String appPackage, State state, Notification notification,
-            Dialog dialog, int opening) {
+    String samplePackage() { return samplePackage; }
+    String status(NotificationIconCatalog.Mode mode) { return sample.statuses[mode.ordinal()]; }
+    boolean warning(NotificationIconCatalog.Mode mode) { return sample.warnings[mode.ordinal()]; }
+
+    int previewApp(ZygiskTargetManager.TargetApp app, Runnable ready) {
+        int opening = ++generation;
+        selection = app.packageName();
+        load(app, opening, () -> true, loaded -> ready.run());
+        return opening;
+    }
+
+    void cancelPreview(int opening) {
+        if (generation != opening) return;
+        generation++;
+        selection = null;
+        if (future != null) future.cancel(true);
+        future = null;
+    }
+
+    private void load(ZygiskTargetManager.TargetApp app, int opening,
+            java.util.function.BooleanSupplier visible, java.util.function.Consumer<State> ready) {
+        String appPackage = app.packageName();
         if (future != null) future.cancel(true);
         future = worker.submit(() -> {
             Bitmap snapshot = null;
@@ -399,20 +442,16 @@ final class ReleaseIconPreview {
             boolean[] warnings = {originalWarning, applicationWarning, catalogWarning};
             activity.runOnUiThread(() -> {
                 if (opening != generation || activity.isFinishing() || activity.isDestroyed()
-                        || !dialog.isShowing() || !appPackage.equals(selection)) return;
-                state.catalogColor = catalogColor;
-                System.arraycopy(bitmaps, 0, state.bitmaps, 0, bitmaps.length);
-                System.arraycopy(statuses, 0, state.statuses, 0, statuses.length);
-                System.arraycopy(warnings, 0, state.warnings, 0, warnings.length);
+                        || !visible.getAsBoolean() || !appPackage.equals(selection)) return;
                 samplePackage = appPackage;
-                sampleName = notification.appName.getText().toString();
+                sampleName = app.label();
                 sample = new State(NotificationIconCatalog.mode(activity));
                 sample.catalogColor = catalogColor;
                 System.arraycopy(bitmaps, 0, sample.bitmaps, 0, bitmaps.length);
                 System.arraycopy(statuses, 0, sample.statuses, 0, statuses.length);
                 System.arraycopy(warnings, 0, sample.warnings, 0, warnings.length);
                 refreshStage();
-                update(state, notification);
+                ready.accept(sample);
             });
         });
     }

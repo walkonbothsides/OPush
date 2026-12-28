@@ -311,10 +311,19 @@ public final class RootNotificationDelegation {
             stage = "QUERY_DELEGATE";
             if (manager.canNotifyAsPackage(target)) {
                 if (kind == null && !retry) {
-                    if (!"CONFIGURED".equals(state.getString(key + ".status", ""))
-                            || state.getString(base + ".latest_key", "").endsWith(".revoke"))
-                        record(context, base, key, NotificationDelegationResult.of("CONFIGURED", stage), target);
-                    return;
+                    // Cosmetic migration: use the existing, verified helper only when Android
+                    // actually exposes an old managed group. No new delegate grant or channel ID.
+                    try {
+                        var targetManager = context.createPackageContext(target, 0).getSystemService(NotificationManager.class);
+                        var group = targetManager.getNotificationChannelGroup(NotificationPublisher.PUSH_CHANNEL_GROUP_ID);
+                        refreshChannel = group != null && "OPlus Push".contentEquals(group.getName());
+                    } catch (Exception | LinkageError unavailable) { /* Normal configuration will rename it when needed. */ }
+                    if (!refreshChannel) {
+                        if (!"CONFIGURED".equals(state.getString(key + ".status", ""))
+                                || state.getString(base + ".latest_key", "").endsWith(".revoke"))
+                            record(context, base, key, NotificationDelegationResult.of("CONFIGURED", stage), target);
+                        return;
+                    }
                 }
                 if (kind != null) {
                     stage = "QUERY_CHANNEL";

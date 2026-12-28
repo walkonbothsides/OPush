@@ -12,7 +12,7 @@ import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 32)
+@Config(sdk = 33)
 public class CnSessionResumeReceiverTest {
     @Test public void privateReceiverRestoresOnlyEnabledSessionAfterBootOrUpdate() throws Exception {
         Context context = RuntimeEnvironment.getApplication();

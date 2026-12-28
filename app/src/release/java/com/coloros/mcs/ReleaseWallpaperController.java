@@ -55,32 +55,32 @@ final class ReleaseWallpaperController {
     }
 
     /** The card shown on the appearance settings page. */
+    private ConsoleWallpaper composeCard;
+    private final ConsoleWallpaperPreview couiPreview = new ConsoleWallpaperPreview();
+
+    ConsoleWallpaperPreview couiPresenter() { return couiPreview; }
+
+    private boolean useCouiPreview() {
+        return ReleaseAppearance.style(activity) == ReleaseAppearance.Style.COUI && appearanceVisible.getAsBoolean();
+    }
+
+    Bitmap imageForColorOs() { return wallpaper; }
+    boolean editableForColorOs() { return !busy && !loading; }
+    boolean clearableForColorOs() { return wallpaper!=null || loadFailed; }
+    String statusForColorOs() { return loading?"正在读取壁纸…":busy?"正在处理壁纸…":loadFailed?"无法读取已保存的壁纸":wallpaper==null?"当前使用默认背景":"已设置自定义壁纸"; }
+    void chooseForColorOs() { if(editableForColorOs()) choose(); }
+    void clearForColorOs() { if(editableForColorOs() && clearableForColorOs()) store(null); }
+
     void addCard(LinearLayout host) {
-        var card = ui.card();
-        card.setPadding(ui.dp(18), ui.dp(18), ui.dp(18), ui.dp(18));
-        card.addView(ui.settingTitle("自定义壁纸"));
-        card.addView(ui.gap(12));
-        if (wallpaper != null) {
-            addPreview(card, wallpaper);
-            card.addView(ui.gap(12));
-        } else {
-            String status = loading ? "正在读取壁纸…" : busy ? "正在处理壁纸…"
-                    : loadFailed ? "无法读取已保存的壁纸" : "当前使用默认背景";
-            card.addView(ui.muted(status), ui.matchWrap());
-            card.addView(ui.gap(14));
-        }
-        var choose = ui.button(wallpaper == null ? "选择照片" : "更换壁纸", true);
-        choose.setEnabled(!busy && !loading);
-        choose.setOnClickListener(view -> choose());
-        if (wallpaper == null && !loadFailed) {
-            card.addView(choose, ui.matchWrap());
-        } else {
-            var reset = ui.button("恢复默认", false);
-            reset.setEnabled(!busy && !loading);
-            reset.setOnClickListener(view -> store(null));
-            card.addView(ReleaseDialog.actions(activity, ui, reset, choose), ui.matchWrap());
-        }
-        host.addView(card, ui.matchWrap());
+        composeCard = new ConsoleWallpaper(activity, this::choose, () -> store(null));
+        composeCard.update(wallpaper, busy, loading, loadFailed);
+        host.addView(composeCard.getView(), ui.matchWrap());
+    }
+
+    boolean refreshCard(LinearLayout host) {
+        if (composeCard == null || composeCard.getView().getParent() != host) return false;
+        composeCard.update(wallpaper, busy, loading, loadFailed);
+        return true;
     }
 
     private void addPreview(LinearLayout host, Bitmap bitmap) {
@@ -228,6 +228,20 @@ final class ReleaseWallpaperController {
     }
 
     private void showPreview(Bitmap bitmap, int request) {
+        if (useCouiPreview()) {
+            couiPreview.show(bitmap, () -> {
+                if (request != previewGeneration) return;
+                pending = null;
+                choose();
+            }, () -> {
+                if (request != previewGeneration || busy) return;
+                pending = null;
+                store(bitmap);
+            }, () -> {
+                if (request == previewGeneration) pending = null;
+            });
+            return;
+        }
         var surface = ReleaseDialog.create(activity, ui, "壁纸预览", null);
         addPreview(surface.card, bitmap);
         surface.card.addView(ui.gap(12));
@@ -293,6 +307,10 @@ final class ReleaseWallpaperController {
     }
 
     private void showError(String message) {
+        if (useCouiPreview()) {
+            couiPreview.showError(message, this::choose, () -> {});
+            return;
+        }
         var surface = ReleaseDialog.create(activity, ui, "自定义壁纸", message);
         var cancel = ui.button("返回外观", false);
         cancel.setOnClickListener(view -> surface.dialog.dismiss());

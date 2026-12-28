@@ -6,7 +6,7 @@ import android.content.pm.PackageInfo;
 import android.content.pm.ResolveInfo;
 import android.content.pm.ServiceInfo;
 import android.view.View;
-import android.view.ViewGroup;
+import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
@@ -14,12 +14,15 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.LooperMode;
+import org.robolectric.util.ReflectionHelpers;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 32)
+@Config(sdk = 35, qualifiers = "zh-rCN-w400dp-h844dp-notnight")
 @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
 @LooperMode(LooperMode.Mode.PAUSED)
 public class ReleaseAppFiltersTest {
+    @Rule public RealComposeClock compose = new RealComposeClock();
+
     @Test public void statusRowAndProviderRowToggleIndependentlyWithoutAnAllChip() throws Exception {
         var controller = Robolectric.buildActivity(ReleaseActivity.class);
         var activity = controller.get();
@@ -41,83 +44,84 @@ public class ReleaseAppFiltersTest {
         prefs.edit().clear().putInt("release_console_tab", 1).commit();
         controller.create().start().resume().visible();
         try {
+            compose.awaitComposition();
             var root = activity.getWindow().getDecorView();
-            var active = text(root, "已注册 0");
-            var unregistered = text(root, "未注册 2");
-            assertSame(active.getParent(), unregistered.getParent());
-            assertSame(active.getParent(), text(root, "已暂停 0").getParent());
-            assertSame(active.getParent(), text(root, "通知关闭 0").getParent());
-            assertNull(text(root, "全部 2"));
-            assertNotSame(active.getParent(), text(root, "TPNS 1").getParent());
+            var active = ClientDetailsProbe.bounds(root, "已注册 0");
+            var inactive = ClientDetailsProbe.bounds(root, "未注册 2");
+            assertEquals(active.centerY(), inactive.centerY(), 1);
+            assertEquals(active.centerY(), ClientDetailsProbe.bounds(root, "已暂停 0").centerY(), 1);
+            assertEquals(active.centerY(), ClientDetailsProbe.bounds(root, "通知关闭 0").centerY(), 1);
+            assertFalse(ConsoleSemantics.has(root, "全部 2"));
+            assertTrue(ClientDetailsProbe.bounds(root, "TPNS 1").top > active.bottom);
             for (int width : new int[]{360, 390, 480}) {
                 int pixels = Math.round(width * activity.getResources().getDisplayMetrics().density);
                 int height = Math.round(844 * activity.getResources().getDisplayMetrics().density);
                 root.measure(View.MeasureSpec.makeMeasureSpec(pixels, View.MeasureSpec.EXACTLY),
                         View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
                 root.layout(0, 0, pixels, height);
-                assertEquals(active.getTop(), text(root, "通知关闭 0").getTop());
-                assertTrue(active.getWidth() < text(root, "通知关闭 0").getWidth());
-                assertTrue(text(root, "TPNS 1").getWidth() < text(root, "未识别 1").getWidth());
-                assertTrue(text(root, "通知关闭 0").getRight()
-                        <= ((View) active.getParent().getParent()).getWidth());
-                var image = android.graphics.Bitmap.createBitmap(pixels, height,
-                        android.graphics.Bitmap.Config.ARGB_8888);
+                compose.awaitComposition();
+                var a = ClientDetailsProbe.bounds(root, "已注册 0");
+                var b = ClientDetailsProbe.bounds(root, "通知关闭 0");
+                assertEquals(a.centerY(), b.centerY(), 1);
+                assertTrue(a.width() < b.width());
+                assertTrue(ClientDetailsProbe.bounds(root, "TPNS 1").width()
+                        < ClientDetailsProbe.bounds(root, "未识别 1").width());
+                assertTrue(b.right <= pixels + 1);
+                var image = android.graphics.Bitmap.createBitmap(pixels,height,android.graphics.Bitmap.Config.ARGB_8888);
                 root.draw(new android.graphics.Canvas(image));
                 var output = new java.io.File("build/reports/app-filters-" + width + ".png");
                 output.getParentFile().mkdirs();
                 try (var stream = new java.io.FileOutputStream(output)) {
-                    assertTrue(image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, stream));
+                    assertTrue(image.compress(android.graphics.Bitmap.CompressFormat.PNG,100,stream));
                 }
                 image.recycle();
             }
-            android.widget.EditText search = org.robolectric.util.ReflectionHelpers.getField(activity, "appSearch");
-            search.setText(" UNKNOWN ");
-            org.robolectric.util.ReflectionHelpers.callInstanceMethod(activity, "render");
-            assertSame(search, org.robolectric.util.ReflectionHelpers.getField(activity, "appSearch"));
-            assertSame(active, text(root, "已注册 0"));
-            assertFalse(text(root, "synthetic.tpns").isShown());
-            assertTrue(text(root, "synthetic.unknown").isShown());
-            text(root, "TPNS 1").performClick();
-            assertTrue(text(root, "没有匹配的应用").isShown());
-            search.setText("TPNS");
-            assertTrue(text(root, "synthetic.tpns").isShown());
-            assertNull(text(root, "synthetic.unknown"));
-            search.setText("");
-            text(root, "已注册 0").performClick();
-            assertTrue(text(root, "没有匹配的应用").isShown());
-            text(root, "已注册 0").performClick();
-            assertFalse(text(root, "没有匹配的应用").isShown());
-            assertEquals("ALL", prefs.getString("release_console_filter", ""));
-            assertNotNull(text(root, "synthetic.tpns"));
-            assertNull(text(root, "synthetic.unknown"));
-            text(root, "TPNS 1").performClick();
-            assertNotNull(text(root, "synthetic.tpns"));
-            assertNotNull(text(root, "synthetic.unknown"));
-        } finally {
-            controller.pause().stop().destroy();
-        }
+            int id = ConsoleSemantics.id(root,"已注册 0");
+            int editorId = ConsoleSemantics.id(root,"应用名称或包名");
+            ClientDetailsProbe.setText(root,"应用名称或包名"," UNKNOWN ");
+            ReflectionHelpers.callInstanceMethod(activity,"render");
+            compose.awaitComposition();
+            assertEquals(editorId,ConsoleSemantics.id(root,"应用名称或包名"));
+            assertEquals(id,ConsoleSemantics.id(root,"已注册 0"));
+            assertFalse(ConsoleSemantics.has(root,"synthetic.tpns"));
+            assertTrue(ConsoleSemantics.has(root,"synthetic.unknown"));
+            assertTrue(ConsoleSemantics.click(root,"TPNS 1"));
+            compose.awaitComposition();
+            assertTrue(ConsoleSemantics.has(root,"没有匹配的应用"));
+            ClientDetailsProbe.setText(root,"应用名称或包名","TPNS");
+            compose.awaitComposition();
+            assertTrue(ConsoleSemantics.has(root,"synthetic.tpns"));
+            assertFalse(ConsoleSemantics.has(root,"synthetic.unknown"));
+            ClientDetailsProbe.setText(root,"应用名称或包名","");
+            assertTrue(ConsoleSemantics.click(root,"已注册 0"));
+            compose.awaitComposition();
+            assertTrue(ConsoleSemantics.has(root,"没有匹配的应用"));
+            assertTrue(ConsoleSemantics.click(root,"已注册 0"));
+            compose.awaitComposition();
+            assertFalse(ConsoleSemantics.has(root,"没有匹配的应用"));
+            assertEquals("ALL",prefs.getString("release_console_filter",""));
+            assertTrue(ConsoleSemantics.has(root,"synthetic.tpns"));
+            assertFalse(ConsoleSemantics.has(root,"synthetic.unknown"));
+            assertTrue(ConsoleSemantics.click(root,"TPNS 1"));
+            compose.awaitComposition();
+            assertTrue(ConsoleSemantics.has(root,"synthetic.tpns"));
+            assertTrue(ConsoleSemantics.has(root,"synthetic.unknown"));
+        } finally { controller.pause().stop().destroy(); }
     }
 
     @Test public void legacyActiveSelectionRestoresAsRegistered() {
         var controller = Robolectric.buildActivity(ReleaseActivity.class);
         var activity = controller.get();
-        activity.getPreferences(0).edit().putInt("release_console_tab", 1)
-                .putString("release_console_filter", "ACTIVE").commit();
+        activity.getPreferences(0).edit().putInt("release_console_tab",1)
+                .putString("release_console_filter","ACTIVE").commit();
         controller.create().start().resume().visible();
         try {
+            compose.awaitComposition();
             var root = activity.getWindow().getDecorView();
-            assertNotNull(text(root, "已注册 0"));
-            text(root, "已注册 0").performClick();
-            assertEquals("ALL", activity.getPreferences(0).getString("release_console_filter", ""));
+            assertTrue(ConsoleSemantics.has(root,"已注册 0"));
+            assertTrue(ClientDetailsProbe.selected(root,"已注册 0"));
+            assertTrue(ConsoleSemantics.click(root,"已注册 0"));
+            assertEquals("ALL",activity.getPreferences(0).getString("release_console_filter",""));
         } finally { controller.pause().stop().destroy(); }
-    }
-
-    private View text(View view, String label) {
-        if (label.contentEquals(ReleaseSettingsLayoutTest.displayedText(view))) return view;
-        if (view instanceof ViewGroup group) for (int i = 0; i < group.getChildCount(); i++) {
-            var found = text(group.getChildAt(i), label);
-            if (found != null) return found;
-        }
-        return null;
     }
 }

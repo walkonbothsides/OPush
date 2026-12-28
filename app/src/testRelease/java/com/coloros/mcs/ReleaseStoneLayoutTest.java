@@ -13,7 +13,7 @@ import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 32)
+@Config(sdk = 33)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public class ReleaseStoneLayoutTest {
     private static Object shader(ReleaseStoneLayout view, String name) throws Exception {

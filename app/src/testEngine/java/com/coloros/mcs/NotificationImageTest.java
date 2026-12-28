@@ -14,7 +14,7 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 32)
+@Config(sdk = 33)
 public class NotificationImageTest {
     @Test public void smallIconContractAcceptsAtMost96PixelsWithoutResizingOversizedSources() {
         var fitting = new NotificationImage.Result(android.graphics.Bitmap.createBitmap(96, 96,

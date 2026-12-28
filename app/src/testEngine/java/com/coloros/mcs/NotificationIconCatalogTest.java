@@ -25,7 +25,7 @@ import org.robolectric.annotation.Implements;
 import org.robolectric.util.ReflectionHelpers;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 32, shadows = NotificationIconCatalogTest.ShadowAnip.class,
+@Config(sdk = 33, shadows = NotificationIconCatalogTest.ShadowAnip.class,
         instrumentedPackages = "com.highcapable.anip.sdk")
 public class NotificationIconCatalogTest {
     private Context context;

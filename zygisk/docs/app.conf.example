@@ -1,12 +1,17 @@
+# Ordinary rules are opt-in and only active with the OPush APK installed.
+# Official HeyTap recovery without OPush ignores these app rules.
+profile=oplus
+observe=false
+rules_explicit=true
+
 # Enable all processes of a package:
 com.example.app
 
-# Optional settings:
-profile=miui14
-observe=false
-
 # Enable only one process:
-com.example.app|com.example.app:push
+com.example.other|com.example.other:push
+
+# A deny rule takes precedence over allows:
+-com.example.app|com.example.app:remote
 
 # Syntactically valid vendor and system packages can be configured explicitly.
 # Only the exact android package and malformed package names are ignored.

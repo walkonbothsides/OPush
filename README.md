@@ -73,6 +73,8 @@
 ## 致谢
 
 - [Android Notification Icon Project（ANIP）](https://github.com/BetterAndroid/android-notification-icon-project) 
+- [COUI](https://github.com/suqi8/coui)
+- [OPPO Sans](https://www.coloros.com/article/A00000074/)：应用界面使用 OPPO Sans 字体，随软件保留原授权声明。
 - [Geist-font](https://github.com/vercel/geist-font) 
 - [HMSPush](https://github.com/fei-ke/HMSPush) 
 - [Material Components for Android](https://github.com/material-components/material-components-android) 
@@ -81,3 +83,7 @@
 - [Mangi-11](https://github.com/Mangi-11)
 - [wzn556/NotifyMe](https://github.com/wzn556/NotifyMe-Tutorials/wiki) 
 - [toorux](https://github.com/toorux?tab=repositories) 绘制了应用图标。
+
+### 控制台界面兼容性
+
+支持 Android 12（API 31）及以上版本，可选择经典 OPush 或 COUI 风格。Android 12 和 12L 使用实色背景；Android 13 及以上版本在设备支持且系统允许时启用 COUI 模糊效果。

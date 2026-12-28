@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="opush_name" translatable="false">OPush</string>
-    <string name="xposed_description">仅占位未开发完成，不要启用</string>
     <string name="poc_intro">OPPO MCS compatibility PoC\nThis is NOT a push client: no cloud connection, registration ID or message delivery.\n</string>
     <string name="poc_start">Start compatibility service</string>
     <string name="poc_stop">Stop compatibility service</string>

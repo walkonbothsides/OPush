@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string-array name="xposed_scope">
-        <item>android</item>
-        <item>com.coloros.mcs</item>
-        <item>com.coloros.mcs.enrollmentresearch</item>
-    </string-array>
-</resources>

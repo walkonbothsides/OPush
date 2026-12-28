@@ -151,6 +151,11 @@ on_install() {
     chmod 600 "$DEVICE_CONFIG_FILE"
   fi
   migrate_legacy_device_config
+  if [ -r "$MODPATH/defaults/migrate_app_rules.sh" ]; then
+    . "$MODPATH/defaults/migrate_app_rules.sh"
+    opush_migrate_legacy_app_rules "$CONFIG_FILE" || \
+      ui_print "- OPush: 旧名单迁移失败，原配置保留；请检查目标应用 / migration failed, existing rules preserved"
+  fi
 
   # Spoof master switch follows the selected mode; cut-only disables spoofing.
   case "$MODE" in

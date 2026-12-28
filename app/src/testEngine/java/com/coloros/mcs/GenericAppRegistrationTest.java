@@ -28,7 +28,7 @@ import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 32)
+@Config(sdk = 33)
 public class GenericAppRegistrationTest {
     private static final String APP = "com.example.reregister";
     private Context context;

@@ -524,16 +524,57 @@ fn merge_section_owned(
     base
 }
 
-pub fn use_heytap_region(packages: &str) -> bool {
-    let mut heytap_installed = false;
+/// Device-wide PackageManager inventory, not the enabled state of a single user.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProviderMode {
+    Opush,
+    OfficialHeytap,
+    NoProvider,
+    Unknown,
+}
+
+/// Classify a fresh, complete-looking packages.list snapshot. A read error,
+/// empty/truncated snapshot or malformed record must not establish absence.
+pub fn provider_mode(packages: &str) -> ProviderMode {
+    if !packages.ends_with('\n') {
+        return ProviderMode::Unknown;
+    }
+    let mut opush = false;
+    let mut heytap = false;
+    let mut records = 0usize;
     for line in packages.lines() {
-        match line.split_whitespace().next() {
-            Some(MCS_PACKAGE_NAME) => return false,
-            Some(HEYTAP_MCS_PACKAGE_NAME) => heytap_installed = true,
+        if line.trim().is_empty() {
+            continue;
+        }
+        let mut fields = line.split_whitespace();
+        let (Some(package), Some(uid)) = (fields.next(), fields.next()) else {
+            return ProviderMode::Unknown;
+        };
+        // Allow single-component platform names such as android. Only the
+        // exact two provider package IDs control the mode.
+        let mut parts = package.split('.');
+        if !parts.next().is_some_and(is_package_head)
+            || !parts.all(|part| !part.is_empty() && part.bytes().all(is_package_char))
+            || uid.parse::<u32>().is_err()
+        {
+            return ProviderMode::Unknown;
+        }
+        records += 1;
+        match package {
+            MCS_PACKAGE_NAME => opush = true,
+            HEYTAP_MCS_PACKAGE_NAME => heytap = true,
             _ => {}
         }
     }
-    heytap_installed
+    if records == 0 {
+        ProviderMode::Unknown
+    } else if opush {
+        ProviderMode::Opush
+    } else if heytap {
+        ProviderMode::OfficialHeytap
+    } else {
+        ProviderMode::NoProvider
+    }
 }
 
 pub fn resolve_properties_owned(
@@ -846,19 +887,28 @@ MODEL=PLK110
     }
 
     #[test]
-    fn heytap_region_requires_heytap_without_opush() {
-        use super::use_heytap_region;
-        assert!(use_heytap_region(
-            "com.heytap.mcs 10001\ncom.coloros.mcs.demo 10002"
-        ));
-        assert!(!use_heytap_region(
-            "com.heytap.mcs 10001\ncom.coloros.mcs 10002"
-        ));
-        assert!(!use_heytap_region(
-            "com.coloros.mcs 10002\ncom.heytap.mcs 10001"
-        ));
-        assert!(!use_heytap_region("com.coloros.mcs 10002"));
-        assert!(!use_heytap_region(""));
+    fn provider_inventory_uses_exact_device_wide_packages() {
+        use super::{provider_mode, ProviderMode};
+        assert_eq!(provider_mode("com.heytap.mcs 10001\ncom.coloros.mcs.demo 10002\n"),
+            ProviderMode::OfficialHeytap);
+        assert_eq!(provider_mode("com.heytap.mcs 10001\ncom.coloros.mcs 1010002\n"),
+            ProviderMode::Opush);
+        assert_eq!(provider_mode("com.coloros.mcs 10002\ncom.heytap.mcs 10001\n"),
+            ProviderMode::Opush);
+        assert_eq!(provider_mode("android 1000\ncom.coloros.mcs 10002\n"),
+            ProviderMode::Opush);
+        assert_eq!(provider_mode("android 1000\ncom.example.app 10003\n"),
+            ProviderMode::NoProvider);
+    }
+
+    #[test]
+    fn provider_inventory_rejects_missing_truncated_or_malformed_snapshots() {
+        use super::{provider_mode, ProviderMode};
+        for invalid in ["", "\n", "com.heytap.mcs 10001", "com.heytap.mcs\n",
+                        "com.heytap.mcs invalid\n", "com.heytap.mcs 10001\npartial\n",
+                        "com.coloros.mcs 10002\nnot-a-package 10003\n"] {
+            assert_eq!(provider_mode(invalid), ProviderMode::Unknown, "{invalid:?}");
+        }
     }
 
     #[test]

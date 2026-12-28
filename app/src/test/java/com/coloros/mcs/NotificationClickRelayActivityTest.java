@@ -12,7 +12,7 @@ import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = {32, 33})
+@Config(sdk = {33, 35})
 public class NotificationClickRelayActivityTest {
     @Test public void forwardsTargetAndExtrasAndAlwaysFinishes() {
         var context = RuntimeEnvironment.getApplication();

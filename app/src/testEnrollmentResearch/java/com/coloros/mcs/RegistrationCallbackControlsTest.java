@@ -13,7 +13,7 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 32)
+@Config(sdk = 33)
 public class RegistrationCallbackControlsTest {
     @Test public void privateCallbackScreenCannotDeliverWithoutVerifiedState() throws Exception {
         Context context = RuntimeEnvironment.getApplication();

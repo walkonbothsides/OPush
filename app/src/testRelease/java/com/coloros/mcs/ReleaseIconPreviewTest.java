@@ -27,7 +27,7 @@ import org.robolectric.annotation.GraphicsMode;
 
 @RunWith(RobolectricTestRunner.class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = 32, qualifiers = "w360dp-h640dp-xxhdpi")
+@Config(sdk = 33, qualifiers = "w360dp-h640dp-xxhdpi")
 public class ReleaseIconPreviewTest {
     @Test public void previewShowsAllModesAndWaitsForTheFirstNotification() throws Exception {
         var context = RuntimeEnvironment.getApplication();

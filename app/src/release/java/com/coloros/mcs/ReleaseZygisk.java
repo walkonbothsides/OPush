@@ -7,119 +7,185 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ExecutorService;
 
-/** Zygisk targeting: the per-client switch, its status cache and the target editor. */
+/** One activity-scoped snapshot, shared by all packages and both settings skins.
+ * All state transitions run on the main thread, and root I/O shares one serial worker. */
 final class ReleaseZygisk {
+    static final long CACHE_TTL_MS = 5 * 60_000L;
     private final ExecutorService worker;
     private final ZygiskTargetManager.RootRunner moduleRoot;
-    private final Map<String, ZygiskTargetManager.Status> statuses = new HashMap<>();
-    private final Set<String> busy = new HashSet<>();
+    private final java.util.function.LongSupplier now;
+    private ZygiskTargetManager.Configuration configuration;
+    private ZygiskTargetManager.Failure failure;
+    private boolean busy;
+    private boolean invalidated = true;
+    private long checkedAt;
 
     ReleaseZygisk(ExecutorService worker, ZygiskTargetManager.RootRunner moduleRoot) {
+        this(worker,moduleRoot,android.os.SystemClock::elapsedRealtime);
+    }
+
+    ReleaseZygisk(ExecutorService worker, ZygiskTargetManager.RootRunner moduleRoot,
+                 java.util.function.LongSupplier now) {
         this.worker = worker;
         this.moduleRoot = moduleRoot;
+        this.now = now;
     }
 
-    void forget(String pkg) {
-        statuses.remove(pkg);
-    }
-
-    void addSwitch(LinearLayout card, ReleaseUi ui, Activity activity, String pkg,
-            Runnable onStatusChanged) {
-        ZygiskTargetManager.Status status = statuses.get(pkg);
-        boolean pending = busy.contains(pkg);
-        if (status == null && !pending) refresh(activity, pkg, onStatusChanged);
-        String availability = pending ? "正在读取或更新 Zygisk 模块配置…"
-                : status == null
-                ? "需要安装 OPlus Region Zygisk 并授权 Root，当前不可配置。"
-                : !status.available() ? (status.detail().isEmpty()
-                ? "Zygisk 模块不可用，当前不可配置。" : status.detail())
-                : !status.masterEnabled() ? status.detail()
-                : "按应用开启 OPlus 属性伪装；重启目标应用进程后生效。";
-        boolean checked = status != null && status.selected();
-        String description = status == null || status.model() == null ? null : "伪装为 " + status.model().label;
-        if (pending || status == null || !status.available() || !status.masterEnabled()) {
-            if (description == null) description = availability;
-            else description += "\n" + availability;
+    /** Old data is kept visible but never actionable until verification completes. */
+    record ModuleState(ZygiskTargetManager.Configuration configuration,
+                       ZygiskTargetManager.Failure failure, boolean pending) {
+        boolean available() { return configuration != null && !pending; }
+        String detail() {
+            if (failure != null) return failure.userMessage();
+            if (configuration == null) return "正在检查 Zygisk 模块…";
+            return "";
         }
-        card.addView(ui.clientSwitch(R.drawable.ic_client_cube, "Zygisk 伪装", description, checked,
-                status != null && status.available() && !pending, Integer.MAX_VALUE,
-                (button, enabled) -> update(activity, pkg, enabled, onStatusChanged)));
+        String code() { return failure == null ? (configuration == null ? "UNKNOWN" : "READY") : failure.code(); }
     }
 
-    private void refresh(Activity activity, String pkg, Runnable onStatusChanged) {
-        if (!busy.add(pkg)) return;
+    void invalidate() { invalidated = true; }
+
+    private boolean expired() {
+        return now.getAsLong() - checkedAt >= CACHE_TTL_MS;
+    }
+
+    ModuleState moduleState(Activity activity, Runnable onChanged) {
+        if (!busy && (invalidated || expired())) refresh(activity, onChanged);
+        return new ModuleState(configuration, failure, busy || invalidated);
+    }
+
+    boolean available() {
+        return configuration != null && !busy && !invalidated && !expired();
+    }
+
+    record RowState(boolean checked, boolean enabled, String description) {}
+    RowState rowState(Activity activity,String pkg,Runnable onStatusChanged) {
+        ModuleState snapshot = moduleState(activity,onStatusChanged);
+        if (snapshot.configuration() == null)
+            return new RowState(false,false,snapshot.detail());
+        var status = snapshot.configuration().status(pkg);
+        if (!status.available()) return new RowState(false,false,status.detail());
+        String description = "伪装为 " + status.model().label;
+        if (!status.masterEnabled()) description += "\n" + status.detail();
+        return new RowState(status.selected(),snapshot.available(),description);
+    }
+
+    void addSwitch(LinearLayout card, ReleaseUi ui, Activity activity, String pkg, Runnable onStatusChanged) {
+        var row=rowState(activity,pkg,onStatusChanged);
+        card.addView(ui.clientSwitch(R.drawable.ic_client_cube, "Zygisk 伪装", row.description(), row.checked(),
+                row.enabled(), Integer.MAX_VALUE, (button,enabled) -> update(activity,pkg,enabled,onStatusChanged)));
+    }
+
+    private static ZygiskTargetManager.Failure failure(Exception error, String code, String detail) {
+        return error instanceof ZygiskTargetManager.Failure known ? known
+                : new ZygiskTargetManager.Failure(code,detail,error);
+    }
+
+    private void recordResult(Activity activity, ZygiskTargetManager.Configuration result,
+                              ZygiskTargetManager.Failure rejected, String successCode, String successDetail) {
+        if (rejected != null) ZygiskTargetManager.rememberFailure(activity,rejected);
+        else if (result != null) {
+            ZygiskTargetManager.rememberTargets(activity,result);
+            ZygiskTargetManager.remember(activity,successCode,successDetail);
+        }
+    }
+
+    /** A failed root check or write clears the entire old actionable snapshot, not just one package. */
+    private void finish(ZygiskTargetManager.Configuration result, ZygiskTargetManager.Failure rejected) {
+        configuration = rejected == null ? result : null;
+        failure = rejected;
+        checkedAt = now.getAsLong();
+        busy = false;
+        // A genuine external invalidation during a request remains dirty; the next visible
+        // consumer schedules one new check, and even this result is not actionable until then.
+    }
+
+    private void refresh(Activity activity, Runnable onChanged) {
+        busy = true;
+        invalidated = false;
         worker.execute(() -> {
-            ZygiskTargetManager.Status status;
+            ZygiskTargetManager.Configuration result = null;
+            ZygiskTargetManager.Failure rejected = null;
             try {
-                status = ZygiskTargetManager.status(pkg);
-                ZygiskTargetManager.remember(activity, "CONFIG_READ_OK", "Zygisk 模块配置可读");
-            } catch (ZygiskTargetManager.Failure failure) {
-                ZygiskTargetManager.rememberFailure(activity, failure);
-                ServiceEventLog.recordDiagnostic(activity, "UI_ZYGISK_STATUS_FAILED", pkg,
-                        "READ_CONFIG", failure.code(), "IOException");
-                status = new ZygiskTargetManager.Status(false, false, false,
-                        failure.userMessage());
-            } catch (Exception unavailable) {
-                status = new ZygiskTargetManager.Status(false, false, false,
-                        "读取 Zygisk 模块配置失败");
+                result = ZygiskTargetManager.readConfiguration(moduleRoot);
+            } catch (Exception error) {
+                rejected = failure(error,"CONFIG_READ_FAILED","读取 Zygisk 模块配置失败");
+                ServiceEventLog.recordDiagnostic(activity,"UI_ZYGISK_STATUS_FAILED","",
+                        "READ_CONFIG",rejected.code(),"IOException");
             }
-            ZygiskTargetManager.Status resolved = status;
+            recordResult(activity,result,rejected,"CONFIG_READ_OK","Zygisk 模块配置可读");
+            var resolved = result; var problem = rejected;
             activity.runOnUiThread(() -> {
                 if (activity.isFinishing() || activity.isDestroyed()) return;
-                busy.remove(pkg);
-                statuses.put(pkg, resolved);
-                onStatusChanged.run();
+                finish(resolved,problem);
+                onChanged.run();
             });
         });
     }
 
-    private void update(Activity activity, String pkg, boolean enabled, Runnable onStatusChanged) {
-        if (!busy.add(pkg)) return;
-        onStatusChanged.run();
+    private boolean beginOperation(Activity activity,Runnable onChanged) {
+        if (!available()) {
+            moduleState(activity,onChanged);
+            return false;
+        }
+        busy = true;
+        return true;
+    }
+
+    @FunctionalInterface
+    private interface ConfigurationWrite {
+        ZygiskTargetManager.Configuration run() throws Exception;
+    }
+
+    private void write(Activity activity, Runnable onChanged, ConfigurationWrite action,
+                       String successCode, String successDetail, String successMessage, String pkg) {
+        if (!beginOperation(activity,onChanged)) return;
+        onChanged.run();
         worker.execute(() -> {
-            ZygiskTargetManager.Status status = null;
-            ZygiskTargetManager.Failure failure = null;
+            ZygiskTargetManager.Configuration result = null;
+            ZygiskTargetManager.Failure rejected = null;
             try {
-                status = ZygiskTargetManager.setPackageEnabled(pkg, enabled);
-                ZygiskTargetManager.remember(activity, "RULE_SAVED", "Zygisk 应用规则已保存");
-            } catch (ZygiskTargetManager.Failure rejected) {
-                failure = rejected;
-                ZygiskTargetManager.rememberFailure(activity, rejected);
-                ServiceEventLog.recordDiagnostic(activity, "UI_ZYGISK_CONFIG_FAILED", pkg,
-                        "WRITE_RULE", rejected.code(), "IOException");
-            } catch (Exception unavailable) {
-                failure = new ZygiskTargetManager.Failure("ROOT_COMMAND_FAILED",
-                        "Root 命令执行失败");
-                ZygiskTargetManager.rememberFailure(activity, failure);
-                ServiceEventLog.recordDiagnostic(activity, "UI_ZYGISK_CONFIG_FAILED", pkg,
-                        "WRITE_RULE", failure.code(), "IOException");
+                result = action.run();
+            } catch (Exception error) {
+                rejected = failure(error,"CONFIG_WRITE_FAILED","无法写入 Zygisk 模块配置");
+                ServiceEventLog.recordDiagnostic(activity,"UI_ZYGISK_CONFIG_FAILED",pkg,
+                        "WRITE_CONFIG",rejected.code(),"IOException");
             }
-            ZygiskTargetManager.Status resolved = status;
-            ZygiskTargetManager.Failure rejected = failure;
+            recordResult(activity,result,rejected,successCode,successDetail);
+            var resolved = result; var problem = rejected;
             activity.runOnUiThread(() -> {
                 if (activity.isFinishing() || activity.isDestroyed()) return;
-                busy.remove(pkg);
-                if (resolved != null) statuses.put(pkg, resolved);
-                Toast.makeText(activity, resolved != null ? "规则已保存；重启目标应用进程后生效"
-                        : "Zygisk 配置失败：" + (rejected == null
-                        ? "Root 或 Zygisk 模块不可用" : rejected.userMessage())
-                        + "，原有规则保持不变", Toast.LENGTH_SHORT).show();
-                onStatusChanged.run();
+                finish(resolved,problem);
+                Toast.makeText(activity,problem == null ? successMessage
+                        : "Zygisk 配置失败：" + problem.userMessage() + "，请确认模块状态",
+                        Toast.LENGTH_SHORT).show();
+                onChanged.run();
             });
         });
     }
 
-    void showEditor(Activity activity, ReleaseUi ui, Runnable onSaved, Runnable onUnavailable) {
+    void update(Activity activity, String pkg, boolean enabled, Runnable onStatusChanged) {
+        if (!ZygiskTargetManager.validPackage(pkg)) return;
+        write(activity,onStatusChanged,()->ZygiskTargetManager.writePackageConfiguration(pkg,enabled,moduleRoot),
+                "RULE_SAVED","Zygisk 应用规则已保存","规则已保存；重启目标应用进程后生效",pkg);
+    }
+
+    void updateModel(Activity activity,ZygiskTargetManager.Model requested,Runnable onChanged) {
+        write(activity,onChanged,()->ZygiskTargetManager.writeModelConfiguration(requested,moduleRoot),
+                "PROFILE_SAVED","Zygisk 伪装机型已保存","伪装机型已保存；重启目标应用进程后生效","");
+    }
+
+    void showEditor(Activity activity, ReleaseUi ui, Runnable onChanged) {
+        // The editor is an explicit configuration operation: verify fresh data before exposing a draft.
+        if (!beginOperation(activity,onChanged)) return;
+        onChanged.run();
         var search = ReleaseDialog.input(activity, ui, false);
         search.setHint("搜索应用名称或包名");
         search.setInputType(android.text.InputType.TYPE_CLASS_TEXT);
@@ -176,18 +242,21 @@ final class ReleaseZygisk {
         surface.present();
 
         worker.execute(() -> {
-            String raw;
+            ZygiskTargetManager.Configuration snapshot;
             var installed = new ArrayList<ZygiskTargetManager.TargetApp>();
             try {
-                raw = ZygiskTargetManager.readInstalledTargets(activity.getApplicationContext(), moduleRoot);
+                snapshot = ZygiskTargetManager.readConfiguration(moduleRoot);
                 installed.addAll(
                         ZygiskTargetManager.installedApps(activity.getApplicationContext()));
-            } catch (Exception failure) {
-                var detail = failure instanceof ZygiskTargetManager.Failure unavailable
-                        ? unavailable.userMessage() : "无法读取 Zygisk 模块配置";
+                recordResult(activity,snapshot,null,"CONFIG_READ_OK","Zygisk 模块配置可读");
+            } catch (Exception errorResult) {
+                var problem = failure(errorResult,"CONFIG_READ_FAILED","无法读取 Zygisk 模块配置");
+                recordResult(activity,null,problem,"","");
+                var detail = problem.userMessage();
                 activity.runOnUiThread(() -> {
                     if (activity.isFinishing() || activity.isDestroyed()) return;
-                    onUnavailable.run();
+                    finish(null,problem);
+                    onChanged.run();
                     if (!surface.dialog.isShowing()) return;
                     ReleaseUi.beginLayoutTransition(body);
                     error.setText("读取失败：" + detail);
@@ -199,15 +268,14 @@ final class ReleaseZygisk {
                 return;
             }
             activity.runOnUiThread(() -> {
-                if (activity.isFinishing() || activity.isDestroyed()
-                        || !surface.dialog.isShowing()) return;
+                if (activity.isFinishing() || activity.isDestroyed()) return;
+                finish(snapshot,null);
+                onChanged.run();
+                if (!surface.dialog.isShowing()) return;
                 apps.clear();
                 apps.addAll(installed);
                 selected.clear();
-                for (String line : raw.split("\\R")) {
-                    String pkg = line.trim();
-                    if (ZygiskTargetManager.validPackage(pkg)) selected.add(pkg);
-                }
+                selected.addAll(snapshot.targets());
                 for (String pkg : selected) {
                     boolean visible = apps.stream()
                             .anyMatch(app -> app.packageName().equals(pkg));
@@ -224,6 +292,12 @@ final class ReleaseZygisk {
 
         confirm.setOnClickListener(view -> {
             if (!loaded[0] || !confirm.isEnabled()) return;
+            if (!beginOperation(activity,onChanged)) {
+                error.setText("模块状态正在检查，请稍后重试");
+                error.setVisibility(View.VISIBLE);
+                return;
+            }
+            onChanged.run();
             error.setVisibility(View.GONE);
             confirm.setEnabled(false);
             confirm.setText("保存中…");
@@ -232,17 +306,19 @@ final class ReleaseZygisk {
             countLabel.setText("正在写入 Zygisk 配置…");
             String packages = String.join("\n", new TreeSet<>(selected));
             worker.execute(() -> {
+                ZygiskTargetManager.Configuration persisted;
                 try {
-                    ZygiskTargetManager.writeInstalledTargets(activity.getApplicationContext(), packages, moduleRoot);
-                } catch (Exception failure) {
-                    String reason = failure instanceof ZygiskTargetManager.Failure unavailable
-                            ? unavailable.code() : "CONFIG_WRITE_FAILED";
-                    String detail = failure instanceof ZygiskTargetManager.Failure unavailable
-                            ? unavailable.userMessage() : "无法写入 Zygisk 模块配置";
+                    persisted = ZygiskTargetManager.writeTargetConfiguration(activity.getApplicationContext(), packages, moduleRoot);
+                } catch (Exception errorResult) {
+                    var problem = failure(errorResult,"CONFIG_WRITE_FAILED","无法写入 Zygisk 模块配置");
+                    String reason = problem.code();
+                    String detail = problem.userMessage();
+                    recordResult(activity,null,problem,"","");
                     activity.runOnUiThread(() -> {
                         if (activity.isFinishing() || activity.isDestroyed()) return;
                         loaded[0] = false;
-                        onUnavailable.run();
+                        finish(null,problem);
+                        onChanged.run();
                         ServiceEventLog.recordDiagnostic(activity, "UI_ZYGISK_TARGETS_FAILED", "",
                                 "WRITE_TARGETS", reason, "IOException");
                         if (!surface.dialog.isShowing()) return;
@@ -261,12 +337,12 @@ final class ReleaseZygisk {
                 }
                 activity.runOnUiThread(() -> {
                     if (activity.isFinishing() || activity.isDestroyed()) return;
+                    finish(persisted,null);
                     surface.dialog.dismiss();
-                    statuses.clear();
                     ServiceEventLog.record(activity, "UI_ZYGISK_TARGETS_SAVED");
                     Toast.makeText(activity, "目标列表已写入 Zygisk；重启目标应用后生效",
                             Toast.LENGTH_SHORT).show();
-                    onSaved.run();
+                    onChanged.run();
                 });
             });
         });

@@ -42,6 +42,9 @@ final class ZygiskTargetManager {
     private static final int EXIT_CONFIG_DIR_FAILED = 45;
     private static final int EXIT_CONFIG_WRITE_FAILED = 46;
     private static final int EXIT_CONFIG_READ_FAILED = 47;
+    private static final int EXIT_MODULE_INCOMPATIBLE = 48;
+    private static final int EXIT_MODULE_REMOVING = 49;
+    private static final int EXIT_MODULE_PENDING_REBOOT = 50;
 
     enum Model {
         ONEPLUS("oplus", "一加 15"), FIND_N6("find_n6", "OPPO Find N6（折叠屏）");
@@ -59,6 +62,19 @@ final class ZygiskTargetManager {
         Status(boolean available, boolean selected, boolean masterEnabled, String detail) {
             this(available, selected, masterEnabled, detail, null);
         }
+    }
+    /** Immutable, verified local configuration. Package queries never need another root command. */
+    record Configuration(Model model, boolean masterEnabled, Set<String> targets) {
+        Configuration {
+            java.util.Objects.requireNonNull(model);
+            targets = Set.copyOf(targets);
+        }
+        Status status(String pkg) {
+            if (!validPackage(pkg)) return new Status(false, false, false, "不支持的包名");
+            return new Status(true, targets.contains(pkg), masterEnabled,
+                    masterEnabled ? "" : "模块全局 spoof=off，应用规则暂不会生效", model);
+        }
+        String targetCount() { return targets.size() + " 个应用"; }
     }
     record TargetApp(String packageName, String label, boolean installed) {}
     record LastResult(String code, String detail, long updatedAt) {}
@@ -140,12 +156,54 @@ final class ZygiskTargetManager {
 
     private static RootRunner compatibleModule(RootRunner root) {
         String module = shellQuote(MODULE);
-        String check = "module=" + module + "; [ ! -e \"$module/remove\" ] && "
+        String update = shellQuote(MODULES_UPDATE);
+        String check = "module=" + module + "; update=" + update + "; "
+                + "if [ \"$(id -u 2>/dev/null || echo -1)\" != 0 ]; then exit " + EXIT_ROOT_DENIED + "; fi; "
+                + "if [ ! -d \"$module\" ]; then if [ -d \"$update\" ]; then exit "
+                + EXIT_MODULE_PENDING_REBOOT + "; else exit " + EXIT_MODULE_MISSING + "; fi; fi; "
+                + "if [ -e \"$module/remove\" ]; then exit " + EXIT_MODULE_REMOVING + "; fi; "
+                + "if [ -f \"$module/disable\" ]; then exit " + EXIT_MODULE_DISABLED + "; fi; "
                 + "grep -qx 'opushProfiles=oplus,find_n6' \"$module/module.prop\" || exit "
-                + EXIT_MODULE_MISSING + "; ";
+                + EXIT_MODULE_INCOMPATIBLE + "; ";
         return script -> root.run(check + script);
     }
 
+    private static Configuration configuration(String config) throws Failure {
+        Model model = parseModel(config);
+        if (model == null)
+            throw new Failure("PROFILE_UNSUPPORTED", "无法识别 Zygisk 模块的伪装机型");
+        // The package-independent global flag is parsed using the same rules as per-package status.
+        return new Configuration(model, parseStatus(config, "synthetic.global").masterEnabled(),
+                packages(list(config)));
+    }
+
+    static synchronized Configuration readConfiguration(RootRunner root) throws Failure {
+        return configuration(readRootConfig(compatibleModule(root), true));
+    }
+
+    static synchronized Configuration writePackageConfiguration(String pkg, boolean enabled, RootRunner root) throws Failure {
+        if (!validPackage(pkg)) throw new IllegalArgumentException("INVALID_PACKAGE");
+        RootRunner runner = compatibleModule(root);
+        String original = readCompatibleConfig(runner, true);
+        String updated = withExplicitRules(changePackageRule(original, pkg, enabled));
+        if (!updated.equals(original)) writeRootConfig(runner, updated);
+        String persisted = readCompatibleConfig(runner, false);
+        Configuration result = configuration(persisted);
+        if (result.status(pkg).selected() != enabled || !hasExplicitRules(persisted))
+            throw new Failure("RULE_NOT_PERSISTED", "规则写入后未生效");
+        return result;
+    }
+
+    static synchronized Configuration writeModelConfiguration(Model requested, RootRunner root) throws Failure {
+        java.util.Objects.requireNonNull(requested);
+        RootRunner runner = compatibleModule(root);
+        String original = readCompatibleConfig(runner, true);
+        writeRootConfig(runner, withModel(original, requested));
+        Configuration result = configuration(readCompatibleConfig(runner, false));
+        if (result.model() != requested)
+            throw new Failure("PROFILE_NOT_PERSISTED", "伪装机型保存失败");
+        return result;
+    }
     static synchronized Model configureModel(Model requested, RootRunner root) throws Failure {
         RootRunner runner = compatibleModule(root);
         String config = readRootConfig(runner, true);
@@ -178,6 +236,17 @@ final class ZygiskTargetManager {
         }
         for (String pkg : allowed) out.append(pkg).append('\n');
         return out.toString();
+    }
+
+    /** Mark a user-initiated rules write so future legacy migrations preserve it. */
+    static String withExplicitRules(String config) {
+        String unchanged = config.replaceAll("(?im)^\\h*rules_explicit\\h*=[^\\r\\n]*(?:\\R|$)", "");
+        return unchanged + (unchanged.isEmpty() || unchanged.endsWith("\n") ? "" : "\n")
+                + "rules_explicit=true\n";
+    }
+
+    private static boolean hasExplicitRules(String config) {
+        return config.lines().anyMatch(line -> line.trim().equals("rules_explicit=true"));
     }
 
     private static Set<String> packages(String raw) {
@@ -224,14 +293,23 @@ final class ZygiskTargetManager {
 
     static synchronized Status setPackageEnabled(String pkg, boolean enabled, RootRunner runner) throws Exception {
         String original = readRootConfig(runner, true);
-        String updated = changePackageRule(original, pkg, enabled);
+        String updated = withExplicitRules(changePackageRule(original, pkg, enabled));
         if (!updated.equals(original)) writeRootConfig(runner, updated);
-        Status result = parseStatus(readRootConfig(runner, false), pkg);
+        String persisted = readRootConfig(runner, false);
+        Status result = parseStatus(persisted, pkg);
         if (!result.available())
             throw new Failure("RULE_CHECK_FAILED", result.detail());
-        if (result.selected() != enabled)
+        if (result.selected() != enabled || !hasExplicitRules(persisted))
             throw new Failure("RULE_NOT_PERSISTED", "规则写入后未生效");
         return result;
+    }
+
+    static void rememberTargets(Context context, Configuration snapshot) {
+        String value = String.join("\n", new java.util.TreeSet<>(snapshot.targets()));
+        if (!value.isEmpty()) value += "\n";
+        var preferences = context.getSharedPreferences(PREF, Context.MODE_PRIVATE);
+        if (!value.equals(preferences.getString("value", null)))
+            preferences.edit().putString("value", value).apply();
     }
 
     static String cachedCount(Context context) {
@@ -312,16 +390,22 @@ final class ZygiskTargetManager {
     }
 
     static synchronized void writeInstalledTargets(Context context, String raw, RootRunner root) throws Failure {
+        writeTargetConfiguration(context, raw, root);
+    }
+
+    static synchronized Configuration writeTargetConfiguration(Context context, String raw, RootRunner root) throws Failure {
         String normalized = String.join("\n", packages(raw));
         if (!normalized.isEmpty()) normalized += "\n";
         RootRunner runner = compatibleModule(root);
         try {
             String config = readCompatibleConfig(runner, true);
-            writeRootConfig(runner, replaceAllowedList(config, normalized));
-            if (!list(readCompatibleConfig(runner, false)).equals(normalized))
+            writeRootConfig(runner, withExplicitRules(replaceAllowedList(config, normalized)));
+            String persisted = readCompatibleConfig(runner, false);
+            if (!list(persisted).equals(normalized) || !hasExplicitRules(persisted))
                 throw new Failure("CONFIG_NOT_PERSISTED", "目标列表写入后未生效");
             context.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString("value", normalized).apply();
             remember(context, "TARGETS_SAVED", "目标列表已写入 Zygisk 模块");
+            return configuration(persisted);
         } catch (Failure unavailable) {
             rememberFailure(context, unavailable);
             throw unavailable;
@@ -338,8 +422,9 @@ final class ZygiskTargetManager {
         if (!normalized.isEmpty()) normalized += "\n";
         boolean written = false;
         try {
-            writeRootConfig(runner, replaceAllowedList(readRootConfig(runner, true), normalized));
-            if (!list(readRootConfig(runner, false)).equals(normalized))
+            writeRootConfig(runner, withExplicitRules(replaceAllowedList(readRootConfig(runner, true), normalized)));
+            String persisted = readRootConfig(runner, false);
+            if (!list(persisted).equals(normalized) || !hasExplicitRules(persisted))
                 throw new Failure("CONFIG_NOT_PERSISTED", "目标列表写入后未生效");
             written = true;
             remember(context, "TARGETS_SAVED", "目标列表已写入 Zygisk 模块");
@@ -524,9 +609,15 @@ final class ZygiskTargetManager {
             case EXIT_ROOT_DENIED -> new Failure("ROOT_DENIED",
                     "Root 授权被拒绝，请在 Root 管理器中允许本应用");
             case EXIT_MODULE_MISSING -> new Failure("MODULE_MISSING",
-                    "未安装 OPlus Region Zygisk 模块");
+                    "未安装 OPush Zygisk 模块");
             case EXIT_MODULE_DISABLED -> new Failure("MODULE_DISABLED",
                     "OPlus Region Zygisk 模块已停用");
+            case EXIT_MODULE_INCOMPATIBLE -> new Failure("MODULE_INCOMPATIBLE",
+                    "OPlus Region Zygisk 模块版本不兼容，请更新模块");
+            case EXIT_MODULE_REMOVING -> new Failure("MODULE_REMOVING",
+                    "OPlus Region Zygisk 模块等待卸载，当前不可配置");
+            case EXIT_MODULE_PENDING_REBOOT -> new Failure("MODULE_PENDING_REBOOT",
+                    "OPlus Region Zygisk 模块等待重启生效，当前不可配置");
             case EXIT_CONFIG_MISSING -> new Failure("CONFIG_MISSING",
                     "Zygisk 模块配置文件缺失");
             case EXIT_CONFIG_DIR_FAILED -> new Failure("CONFIG_DIR_FAILED",

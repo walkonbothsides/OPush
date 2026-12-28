@@ -10,17 +10,55 @@ import java.util.TreeSet;
 final class SupportedPushApps {
     private SupportedPushApps() {}
 
+    /** Discovery-only action: its payload protocol is not assumed to match legacy callbacks. */
+    static final String MSP_DISCOVERY_ACTION = "com.heytap.msp.push.RECEIVE_MCS_MESSAGE";
+
     enum Provider {
-        TPNS("TPNS", "com.tencent.android.tpush."),
+        TPNS("TPNS",
+                "com.tencent.android.tpush.", "com.tencent.tpns.",
+                "com.tencent.android.hwpush.HWPushMessageReceiver",
+                "com.tencent.android.mipush.XMPushMessageReceiver",
+                "com.tencent.android.vivopush.VivoPushMessageReceiver",
+                "com.tencent.android.mzpush.MZPushMessageReceiver",
+                "com.huawei.android.hms.tpns.HWHmsMessageService"),
         JPUSH("极光", "cn.jpush.android."),
         GETUI("个推", "com.igexin."),
-        UNKNOWN("未识别", "");
+        BAIDU("百度", "com.baidu.android.pushservice."),
+        BYTEDANCE("字节",
+                "com.bytedance.push.", "com.ss.android.push.",
+                "com.ss.android.pushmanager.setting.PushMultiProcessSharedProvider",
+                "com.ss.android.message.MessageReceiver",
+                "com.ss.android.message.NotifyIntentService",
+                "com.ss.android.message.NotifyService",
+                "com.ss.android.message.PushJobService",
+                "com.ss.android.newmedia.redbadge.RedBadgePushProcessService"),
+        UMENG("友盟", "com.umeng.message."),
+        ALIBABA("阿里",
+                "com.alibaba.sdk.android.push.AliyunPushIntentService",
+                "com.alibaba.sdk.android.push.MsgService",
+                "com.alibaba.sdk.android.push.channel.TaobaoRecvService",
+                "com.alibaba.sdk.android.push.channel.KeepChannelService",
+                "com.alibaba.sdk.android.push.channel.CheckService",
+                "com.alibaba.sdk.android.push.SystemEventReceiver"),
+        MEITUAN("美团",
+                "com.dianping.base.push.pushservice.",
+                "com.dianping.oppopush.",
+                "com.meituan.android.pt.mtpush."),
+        UNKNOWN("未识别");
 
         final String label;
-        final String componentPrefix;
-        Provider(String label, String componentPrefix) {
+        private final String[] componentRules;
+        Provider(String label, String... componentRules) {
             this.label = label;
-            this.componentPrefix = componentPrefix;
+            this.componentRules = componentRules;
+        }
+
+        boolean matches(String name) {
+            for (String rule : componentRules) {
+                if (rule.endsWith(".") ? name.startsWith(rule) : name.equals(rule))
+                    return true;
+            }
+            return false;
         }
     }
 
@@ -30,11 +68,25 @@ final class SupportedPushApps {
         try {
             var info = context.getPackageManager().getPackageInfo(app,
                     PackageManager.GET_SERVICES | PackageManager.GET_RECEIVERS
-                            | PackageManager.GET_PROVIDERS | PackageManager.MATCH_DISABLED_COMPONENTS
+                            | PackageManager.GET_PROVIDERS | PackageManager.GET_ACTIVITIES
+                            | PackageManager.MATCH_DISABLED_COMPONENTS
                             | PackageManager.MATCH_DISABLED_UNTIL_USED_COMPONENTS);
-            addProviders(result, info.services);
-            addProviders(result, info.receivers);
-            addProviders(result, info.providers);
+            Set<String> components = new java.util.HashSet<>();
+            addComponentNames(components, info.services);
+            addComponentNames(components, info.receivers);
+            addComponentNames(components, info.providers);
+            addComponentNames(components, info.activities);
+            boolean sharedAgoo = false;
+            for (String name : components) {
+                for (var provider : Provider.values()) {
+                    if (provider.matches(name)) result.add(provider);
+                }
+                // U-Push also uses Agoo/ACCS internally. Shared transport alone
+                // must not be reported as a second independent provider.
+                if (name.startsWith("org.android.agoo.") || name.startsWith("com.taobao.agoo."))
+                    sharedAgoo = true;
+            }
+            if (sharedAgoo && !result.contains(Provider.UMENG)) result.add(Provider.ALIBABA);
         } catch (PackageManager.NameNotFoundException | RuntimeException ignored) {
             // Removed or hidden packages stay unclassified; do not guess from the app name.
         }
@@ -42,23 +94,21 @@ final class SupportedPushApps {
         return result;
     }
 
-    private static void addProviders(Set<Provider> result, android.content.pm.ComponentInfo[] components) {
+    private static void addComponentNames(Set<String> names,
+            android.content.pm.ComponentInfo[] components) {
         if (components == null) return;
         for (var component : components) {
-            if (component == null || component.name == null) continue;
-            for (var provider : Provider.values()) {
-                if (provider != Provider.UNKNOWN && component.name.startsWith(provider.componentPrefix))
-                    result.add(provider);
-            }
+            if (component != null && component.name != null) names.add(component.name);
         }
     }
+
 
     static Set<String> query(Context context) {
         Set<String> packages = new TreeSet<>();
         int flags = PackageManager.MATCH_DISABLED_COMPONENTS
                 | PackageManager.MATCH_DISABLED_UNTIL_USED_COMPONENTS;
         for (String action : new String[]{RegistrationCallbackFrame.ACTION,
-                RegistrationCallbackFrame.HEYTAP_ACTION}) {
+                RegistrationCallbackFrame.HEYTAP_ACTION, MSP_DISCOVERY_ACTION}) {
             for (var match : context.getPackageManager().queryIntentServices(new Intent(action), flags)) {
                 if (match.serviceInfo != null && match.serviceInfo.packageName != null
                         && !match.serviceInfo.packageName.isEmpty()

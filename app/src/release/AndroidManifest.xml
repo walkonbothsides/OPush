@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
+    <uses-sdk tools:overrideLibrary="io.github.suqi8.coui.kmp.blur" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
@@ -15,6 +16,7 @@
         <package android:name="com.wzn556.notifyme" />
         <intent><action android:name="com.coloros.mcs.action.RECEIVE_MCS_MESSAGE" /></intent>
         <intent><action android:name="com.heytap.mcs.action.RECEIVE_MCS_MESSAGE" /></intent>
+        <intent><action android:name="com.heytap.msp.push.RECEIVE_MCS_MESSAGE" /></intent>
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
@@ -23,7 +25,7 @@
     <application android:label="@string/opush_name" tools:replace="android:label"
         android:networkSecurityConfig="@xml/release_network_security">
         <activity android:name=".MainActivity" tools:node="remove" />
-        <activity android:name=".ReleaseActivity" android:exported="true">
+        <activity android:name=".ReleaseActivity" android:exported="true" android:enableOnBackInvokedCallback="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

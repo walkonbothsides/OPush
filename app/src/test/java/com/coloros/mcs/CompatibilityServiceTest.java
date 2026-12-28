@@ -14,7 +14,7 @@ import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 32)
+@Config(sdk = 33)
 public class CompatibilityServiceTest {
     @Test @Config(sdk = 35)
     public void modernAndroidUsesDeclaredSpecialUseType() throws Exception {

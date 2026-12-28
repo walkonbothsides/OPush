@@ -11,7 +11,7 @@ import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 32)
+@Config(sdk = 33)
 public class ConnectionLogTest {
     static void setValidated(CnSessionService service, boolean validated) {
         var manager = service.getSystemService(ConnectivityManager.class);

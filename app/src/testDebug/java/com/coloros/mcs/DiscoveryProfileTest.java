@@ -8,7 +8,7 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 32)
+@Config(sdk = 33)
 public class DiscoveryProfileTest {
     private static final String URL = "https://httpdns-push-cn.heytapmobi.com/getdns/v1"
             + "?region_code=CN&region_mark=CN&mcs_version=53604&netType=1&brand=synthetic"
