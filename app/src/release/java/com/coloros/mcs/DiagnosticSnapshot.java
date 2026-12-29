@@ -31,7 +31,7 @@ final class DiagnosticSnapshot {
         put(root, "app", app(context));
         put(root, "device", device());
         put(root, "process", process(context));
-        put(root, "runtime", runtime(state));
+        put(root, "runtime", runtime(context, state));
         put(root, "logOptions", logOptions(context));
         put(root, "notifications", notifications(context));
         put(root, "network", network(context));
@@ -110,7 +110,7 @@ final class DiagnosticSnapshot {
         return item;
     }
 
-    private static JSONObject runtime(ReleaseDashboardState state) {
+    private static JSONObject runtime(Context context, ReleaseDashboardState state) {
         var item = new JSONObject();
         put(item, "serviceEnabled", state.serviceEnabled);
         put(item, "serviceStatus", state.serviceStatus);
@@ -127,6 +127,16 @@ final class DiagnosticSnapshot {
         put(item, "messageBlockedReason", state.messageBlockedReason);
         put(item, "messageFailureCount", state.messageFailureCount);
         put(item, "cursor", state.cursor);
+        var session = context.getSharedPreferences(CnSessionService.STATE, Context.MODE_PRIVATE);
+        put(item, "messageFailureSequence", session.getInt("message_failure_sequence", -1));
+        var receipt = context.getSharedPreferences(CnNotificationReceipt.STATE, Context.MODE_PRIVATE);
+        int pending = receipt.getInt("pending_route_sequence", -1);
+        if (pending > state.cursor) {
+            put(item, "pendingRouteSequence", pending);
+            put(item, "pendingRouteAtMs", receipt.getLong("pending_route_at", 0L));
+            String route = receipt.getString("pending_route", "");
+            put(item, "pendingRoute", "data".equals(route) || "notification".equals(route) ? route : "unknown");
+        }
         put(item, "managedNotifications", state.managedNotifications);
         put(item, "notificationsLast24Hours", state.recentNotifications);
         put(item, "activeLiquidTasks", state.activeLiquidTasks);

@@ -3,13 +3,13 @@ plugins {
     id 'org.jetbrains.kotlin.plugin.compose'
 }
 
-def opushVersion = providers.gradleProperty('opushVersionName').orElse('1.1.0').get()
+def opushVersion = providers.gradleProperty('opushVersionName').orElse('1.1.1').get()
 if (!(opushVersion ==~ /[1-9][0-9]{0,4}\.(0|[1-9][0-9]?)\.(0|[1-9][0-9]?)/)) {
     throw new GradleException('Expected major.minor.patch with major 1–99999 and minor and patch 0–99')
 }
 def (major, minor, patch) = opushVersion.split(/\./).collect { it.toInteger() }
 // Optional conservative code shrinking; keep source entry points and JNI names intact.
-def opushShrinkRelease = providers.gradleProperty('opushShrinkRelease').map { it.toBoolean() }.orElse(false).get()
+def opushShrinkRelease = providers.gradleProperty('opushShrinkRelease').map { it.toBoolean() }.orElse(true).get()
 
 
 android {
@@ -179,6 +179,7 @@ afterEvaluate {
 }
 
 androidComponents.onVariants(androidComponents.selector().withBuildType('release')) { variant ->
+    variant.packaging.dex.useLegacyPackaging.set(true)
     if (variant.applicationId.get() != 'com.coloros.mcs' || android.buildTypes.release.signingConfig != null ||
             project.hasProperty('android.injected.signing.store.file')) {
         throw new GradleException('Build com.coloros.mcs unsigned and sign it with sign-release.sh')
@@ -198,6 +199,8 @@ def verifyDexFreeRelease = tasks.register('verifyDexFreeRelease') {
                     if (!entry.directory) {
                         if (entry.name.endsWith('/libmmkv.so')) throw new GradleException('Unexpected MMKV library in Release')
                         boolean appDex = entry.name ==~ /classes\d*\.dex/
+                        if (appDex && entry.method != java.util.zip.ZipEntry.DEFLATED)
+                            throw new GradleException('Uncompressed Release DEX: ' + entry.name)
                         if (!appDex && (entry.name.endsWith('.dex') || entry.name.endsWith('.apk')))
                             throw new GradleException('Nested executable in Release: ' + entry.name)
                         if (!appDex) zip.getInputStream(entry).withCloseable { input ->

@@ -193,7 +193,7 @@ public class ReleaseClientDetailsTest {
             ReleaseSettingsLayoutTest.settleMotion(); ready();
             assertTrue(has(root,"应用详情"));
             assertTrue(has(root,id));
-            assertTrue(has(root,"注册回调：已提交 Android 投递请求（不代表 SDK 已收到）"));
+            assertFalse(has(root,"注册回调：已提交 Android 投递请求（不代表 SDK 已收到）")); // Identifier card no longer repeats diagnostic captions.
             assertTrue(ClientDetailsProbe.heading(root,"RegistrationID"));
             assertFalse(ClientDetailsProbe.clickable(root,"RegistrationID"));
             assertTrue(has(root,id));

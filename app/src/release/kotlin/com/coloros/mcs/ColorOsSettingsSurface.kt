@@ -25,6 +25,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.*
 import androidx.compose.ui.platform.testTag
@@ -33,6 +34,7 @@ import com.coloros.mcs.coloros.*
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.*
+import io.github.suqi8.coui.kmp.popup.OverlayDropdownPopup
 import io.github.suqi8.coui.kmp.preference.*
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.effect.LocalMaterialBackdrop
@@ -105,6 +107,8 @@ internal class ColorOsSettingsSurface(val context:Context,initial:Display,
     private var current by mutableStateOf<Model?>(null)
     fun show(value:Model){current=value}
     val view=consoleView(context){
+        val backdropColor=COUITheme.colorScheme.backgroundWithCard.toArgb()
+        SideEffect{(context as? ReleaseActivity)?.setCouiWindowBackground(backdropColor)}
         val model=current?:return@consoleView
         val m=if(destination==Display.HOME)model.copy(updating=checkText) else model
         val ink=connectionInk(connection)
@@ -145,7 +149,7 @@ internal class ColorOsSettingsSurface(val context:Context,initial:Display,
             // Outer COUI Scaffold keeps root Popup/Dialog providers above both the animated
             // page and the dock. Inner pages already reserve their exact own bottom padding,
             // so intentionally ignore the outer contentPadding (never inset twice).
-            Scaffold(modifier=Modifier.fillMaxSize(),contentWindowInsets=WindowInsets(0,0,0,0),
+            Scaffold(modifier=Modifier.fillMaxSize().imePadding(),contentWindowInsets=WindowInsets(0,0,0,0),
                 bottomBar={
                     val page=dockPages[key]
                     val dockVisible=depth==0 && page?.visible!=false
@@ -312,9 +316,34 @@ internal class ColorOsSettingsSurface(val context:Context,initial:Display,
                     }
                     item(key="display"){
                         PreferenceCategory(title=stringResource(R.string.c17_display))
-                        Group{item{OverlayDropdownPreference(title=stringResource(R.string.c17_mode),
-                            items=modes.map{stringResource(when(it){ReleaseAppearance.Mode.SYSTEM->R.string.c17_system;ReleaseAppearance.Mode.LIGHT->R.string.c17_light;ReleaseAppearance.Mode.DARK->R.string.c17_dark})},
-                            selectedIndex=modes.indexOf(m.mode),onSelectedIndexChange={i->modes.getOrNull(i)?.takeIf{it!=m.mode}?.let(changeMode::accept)})}}
+                        Group{item{
+                            var expanded by remember { mutableStateOf(false) }
+                            val labels=modes.associateWith { mode ->
+                                stringResource(when(mode){
+                                    ReleaseAppearance.Mode.SYSTEM -> R.string.c17_system
+                                    ReleaseAppearance.Mode.LIGHT -> R.string.c17_light
+                                    ReleaseAppearance.Mode.DARK -> R.string.c17_dark
+                                })
+                            }
+                            BasicComponent(title=stringResource(R.string.c17_mode),
+                                role=androidx.compose.ui.semantics.Role.DropdownList,
+                                onClick={ expanded=true },endActions={
+                                    Text(labels.getValue(m.mode),modifier=Modifier.padding(end=8.dp),
+                                        style=COUITheme.textStyles.bodyS,color=COUITheme.colorScheme.labelSecondary)
+                                    DropdownArrowEndAction(COUITheme.colorScheme.labelSecondary)
+                                    OverlayDropdownPopup(
+                                        entry=DropdownEntry(modes.map { mode ->
+                                            DropdownItem(text=labels.getValue(mode),selected=mode==m.mode,onClick={
+                                                expanded=false
+                                                if(mode!=m.mode) changeMode.accept(mode)
+                                            })
+                                        }),
+                                        show=expanded,onDismiss={ expanded=false },onDismissFinished={},
+                                        maxHeight=null,dropdownColors=DropdownDefaults.dropdownColors(),
+                                        renderInRootScaffold=true
+                                    )
+                                })
+                        }}
                     }
                     item(key="wallpaper"){
                         PreferenceCategory(title=stringResource(R.string.c17_wallpaper))

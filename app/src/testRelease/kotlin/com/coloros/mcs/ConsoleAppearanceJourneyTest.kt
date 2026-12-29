@@ -43,8 +43,6 @@ class ConsoleAppearanceJourneyTest {
             compose.onNodeWithText("跟随系统").assertIsSelected()
             compose.onNodeWithText("COUI",useUnmergedTree=false).performClick()
             compose.onNodeWithText("COUI").assertIsSelected()
-            // The ColorOS 17 presentation is an actual OverlayDropdownPreference; its current
-            // value is displayed by the collapsed row. Classic retains the three illustrated tiles.
             assertEquals(ReleaseAppearance.Mode.SYSTEM,ReleaseAppearance.get(app))
             compose.onNodeWithText("主题模式").performClick()
             compose.onNodeWithText("浅色").performClick()

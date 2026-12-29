@@ -3,6 +3,7 @@ package com.coloros.mcs
 import com.coloros.mcs.coloros.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.testTag
 import io.github.suqi8.coui.kmp.basic.BasicComponent
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.preference.*
@@ -31,42 +32,13 @@ internal class ConsoleAppDetail(private val context:Context, initial:ReleaseDash
     private var client by mutableStateOf(initial)
     private var name by mutableStateOf(label)
     private var z by mutableStateOf(initialZ)
-    private var diagnostics by mutableStateOf(registrationDiagnostics(initial))
     fun update(c:ReleaseDashboardState.Client,n:String,s:ReleaseZygisk.RowState){
-        client=c;name=n;z=s;diagnostics=registrationDiagnostics(c)
-    }
-    /** Registration and Android callback delivery are independent. Never infer cloud acceptance or SDK receipt from a local request. */
-    private fun registrationDiagnostics(c:ReleaseDashboardState.Client):List<String> = buildList {
-        add("接收入口："+SupportedPushApps.callbackCapability(context,c.app()).description)
-        val submittedAt=ClientRegistrationStore.lastVerifiedRegistrationSubmissionAt(context,c.app(),c.mini())
-        if(submittedAt>0){
-            val date=java.text.DateFormat.getDateTimeInstance().format(java.util.Date(submittedAt))
-            add("最近已验证注册请求："+date+"（不等于云端接受）")
-        }
-        val callback=ClientRegistrationStore.callbackStatus(context,c.app(),c.mini())
-        if(c.accepted() || c.reregisterRequested() || submittedAt>0 || callback.isNotEmpty()){
-            val label=when(callback){
-                "CALLBACK_DISPATCHED" -> "已提交 Android 投递请求（不代表 SDK 已收到）"
-                "CALLBACK_DISPATCH_FAILED" -> "投递失败（查看诊断）"
-                "CALLBACK_PENDING" -> "待投递"
-                else -> "暂无记录（已登记不代表回调已投递）"
-            }
-            add((if(c.reregisterRequested() && c.accepted())"保留旧登记的注册回调：" else "注册回调：")+label)
-        }
-        if(c.reregisterRequested()){
-            val requestedAt=try{
-                ClientRegistrationStore.state(context,c.app(),c.mini()).getLong("reregister_requested_at",0L)
-            }catch(_:Exception){0L}
-            val pending=if(requestedAt>0 && submittedAt<requestedAt)
-                "已记录重注册请求，此次请求尚无已验证的 SDK 提交。"
-            else "已记录重注册请求，仍需确认实际 SDK 提交及后续结果。"
-            add(pending+"如未发起，请在系统应用信息中强行停止目标应用，再手动打开并启用其推送功能。")
-        }
+        client=c;name=n;z=s
     }
     @Composable fun ColorOsPage(back:()->Unit){
         val c=client
-        CouiPageScaffold(title=stringResource(R.string.c17_app_detail),onBack=back,wide=isWideWindow()){scope->
-            LazyColumn(modifier=Modifier.couiPageScroll(scope),contentPadding=scope.contentPadding,flingBehavior=rememberCOUIFlingBehavior()){
+        CouiPageScaffold(title=stringResource(R.string.c17_app_detail),onBack=back,wide=isWideWindow(),snapHeaderOnRelease=false){scope->
+            LazyColumn(modifier=Modifier.couiPageScroll(scope).testTag("coui-app-detail-scroll"),contentPadding=scope.contentPadding,flingBehavior=rememberCOUIFlingBehavior()){
                 item(key="brand"){AppInfoPreference(appName=name,appVersion=c.app(),icon={AppIcon(c.app(),64.dp,name+"应用图标")})}
                 item(key="client"){PreferenceCategory(title=stringResource(R.string.c17_app_delivery))
                     Group{
@@ -83,7 +55,6 @@ internal class ConsoleAppDetail(private val context:Context, initial:ReleaseDash
                 item(key="identifier"){PreferenceCategory(title="RegistrationID")
                     DetailCard {
                         RegistrationIdentifier(c.registrationId().orEmpty())
-                        RegistrationDiagnostics(diagnostics)
                     }
                 }
                 item(key="register"){Group{item{CardButtonPreference(title=stringResource(R.string.c17_reregister),onClick={register.run()})}}}
@@ -117,19 +88,10 @@ internal class ConsoleAppDetail(private val context:Context, initial:ReleaseDash
                 ConsoleText("RegistrationID",16,Modifier.semantics{heading()},weight=FontWeight.Bold)
                 Spacer(Modifier.height(7.dp))
                 RegistrationIdentifier(c.registrationId().orEmpty())
-                RegistrationDiagnostics(diagnostics)
             }
             ConsoleDivider()
             ConsoleRow("请求重新注册",R.drawable.ic_client_refresh,onClick={register.run()})
         }
-    }
-}
-
-@Composable private fun RegistrationDiagnostics(lines:List<String>){
-    lines.forEach{line->
-        Spacer(Modifier.height(6.dp))
-        if(coui)Text(line,style=COUITheme.textStyles.description,color=COUITheme.colorScheme.labelSecondary)
-        else ConsoleText(line,13,color=muted)
     }
 }
 

@@ -47,21 +47,28 @@ public final class ReleaseServiceController {
     }
 
     @android.annotation.SuppressLint("ApplySharedPref")
-    static void resetMessageQueue(Context context) {
+    static boolean resetMessageQueue(Context context) {
         var session = context.getSharedPreferences(CnSessionService.STATE, Context.MODE_PRIVATE);
         int applied;
         if (session.getBoolean("message_blocked", false)) {
             applied = context.getSharedPreferences(CnNotificationReceipt.STATE, Context.MODE_PRIVATE)
                     .getInt("cursor", -1);
-            CnNotificationReceipt.requestSkip(context, session.getInt("message_failure_sequence", -1),
-                    session.getString("message_failure_fingerprint", ""),
-                    session.getString("message_failure_reason", ""));
+            int sequence = session.getInt("message_failure_sequence", -1);
+            String reason = session.getString("message_failure_reason", "");
+            if ("MESSAGE_PENDING_GAP".equals(reason)) {
+                if (!reason.equals(session.getString("message_blocked_reason", ""))
+                        || applied != session.getInt("message_blocked_cursor", -2)
+                        || applied != session.getInt("message_failure_cursor", -2)
+                        || !CnNotificationReceipt.allowMissingAfterReset(context, applied, sequence)) return false;
+            } else if (!CnNotificationReceipt.requestSkip(context, sequence,
+                    session.getString("message_failure_fingerprint", ""), reason)) return false;
         } else {
             applied = CnNotificationReceipt.resetQueue(context, -1);
         }
         CnSessionService.clearMessageFailure(context);
         ServiceEventLog.recordQueueReset(context, applied);
         restart(context);
+        return true;
     }
 
     private static boolean startForegroundService(Context context, Intent intent) {

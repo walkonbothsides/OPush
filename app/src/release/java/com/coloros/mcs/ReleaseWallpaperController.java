@@ -144,6 +144,12 @@ final class ReleaseWallpaperController {
         wallpaper = bitmap;
         if (layer != null) windowFrame.removeView(layer);
         layer = null;
+        if (windowFrame.getBackground() instanceof CouiWindowBackdrop backdrop) {
+            // The COUI page already renders the wallpaper into its sampled layer.
+            // Extend that closely matched crop into the transparent system bars.
+            backdrop.setWallpaper(bitmap);
+            return;
+        }
         if (bitmap != null) {
             var frame = new FrameLayout(activity);
             frame.addView(image(bitmap, ImageView.ScaleType.CENTER_CROP),

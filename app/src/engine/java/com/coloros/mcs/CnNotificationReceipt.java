@@ -108,6 +108,7 @@ final class CnNotificationReceipt {
             var skipped = new java.util.HashSet<Integer>();
             var consumed = new java.util.HashMap<Integer, String>();
             int pendingSequence = state.getInt("pending_route_sequence", -1);
+            boolean releaseMissing = false;
             // Validate the whole batch before posting any item or advancing durable progress.
             for (var push : ordered.values()) {
                 rejectedSequence = push.sequence;
@@ -121,7 +122,11 @@ final class CnNotificationReceipt {
                         throw new ProtocolException("NOTIFICATION_CURSOR_CONFLICT");
                     continue;
                 }
-                if (pendingSequence > cursor) {
+                if (pendingSequence > cursor && push.sequence > pendingSequence
+                        && state.getInt("manual_release_sequence", -1) == pendingSequence) {
+                    releaseMissing = true;
+                    pendingSequence = -1;
+                } else if (pendingSequence > cursor) {
                     if (push.sequence != pendingSequence) throw new ProtocolException("MESSAGE_PENDING_GAP");
                     if (!rejectedFingerprint.equals(state.getString("pending_route_fingerprint", "")))
                         throw new ProtocolException("MESSAGE_PENDING_CONFLICT");
@@ -165,6 +170,7 @@ final class CnNotificationReceipt {
                             .putInt("fingerprint_version", 2);
                     if (push.sequence == skipSequence)
                         edit.remove("skip_sequence").remove("skip_fingerprint").remove("skip_reason");
+                    if (releaseMissing) clearPending(edit);
                     commit(state, edit);
                     cursor = push.sequence;
                     String reason = consumed.get(push.sequence);
@@ -186,10 +192,8 @@ final class CnNotificationReceipt {
                         int cancelled = NotificationLedger.cancelRevoke(context, message.revoke);
                         var edit = state.edit().putInt("cursor", push.sequence)
                                 .putString("fingerprint", fingerprint(push))
-                                .putInt("fingerprint_version", 2)
-                                .remove("pending_route_sequence")
-                                .remove("pending_route_fingerprint")
-                                .remove("pending_route");
+                                .putInt("fingerprint_version", 2);
+                        clearPending(edit);
                         commit(state, edit);
                         ServiceEventLog.recordPushRevoke(context, app, push.sequence,
                                 message.revoke.revokeType, message.revoke.level,
@@ -201,10 +205,8 @@ final class CnNotificationReceipt {
                         ClientRegistrationStore.markTargetMissing(context, app, mini);
                         var edit = state.edit().putInt("cursor", push.sequence)
                                 .putString("fingerprint", fingerprint(push))
-                                .putInt("fingerprint_version", 2)
-                                .remove("pending_route_sequence")
-                                .remove("pending_route_fingerprint")
-                                .remove("pending_route");
+                                .putInt("fingerprint_version", 2);
+                        clearPending(edit);
                         commit(state, edit);
                         ServiceEventLog.recordTargetUnavailable(context, app, push.sequence);
                         cursor = push.sequence;
@@ -212,7 +214,7 @@ final class CnNotificationReceipt {
                     }
                     String route = message.data == null ? "notification" : McsMessageRouting.notification(context,
                             message.data, McsMessageRouting.foreground(context, app)) ? "notification" : "data";
-                    int pending = state.getInt("pending_route_sequence", -1);
+                    int pending = releaseMissing ? -1 : state.getInt("pending_route_sequence", -1);
                     if (pending > cursor) {
                         if (pending != push.sequence) throw new ProtocolException("MESSAGE_PENDING_GAP");
                         route = state.getString("pending_route", "");
@@ -267,6 +269,8 @@ final class CnNotificationReceipt {
                         if (message.data != null && pending <= cursor) {
                             // Pin the branch before delivery; a retry must not transfer display ownership.
                             commit(state, state.edit().putInt("pending_route_sequence", push.sequence)
+                                    .remove("manual_release_sequence")
+                                    .putLong("pending_route_at", System.currentTimeMillis())
                                     .putString("pending_route_fingerprint", fingerprint(push)).putString("pending_route", route));
                         }
                         if (display) {
@@ -302,8 +306,8 @@ final class CnNotificationReceipt {
                     var edit = state.edit().putInt("cursor", push.sequence).putString("fingerprint", fingerprint(push))
                             .putInt("fingerprint_version", 2)
                             .putString("notification_owner_package", publication.ownerPackage())
-                            .putString("notification_delivery_mode", publication.mode())
-                            .remove("pending_route_sequence").remove("pending_route_fingerprint").remove("pending_route");
+                            .putString("notification_delivery_mode", publication.mode());
+                    clearPending(edit);
                     if (push.sequence == skipSequence)
                         edit.remove("skip_sequence").remove("skip_fingerprint").remove("skip_reason");
                     dedup.remember(contentKey, distinct && !repeated, filter && !repeated, edit);
@@ -357,6 +361,22 @@ final class CnNotificationReceipt {
                     "DATA_ROUTING_UNSUPPORTED", "DATA_CALLBACK_SERVICE_UNAVAILABLE" -> true;
             default -> false;
         });
+    }
+
+    private static void clearPending(android.content.SharedPreferences.Editor edit) {
+        edit.remove("pending_route_sequence").remove("pending_route_at").remove("manual_release_sequence")
+                .remove("pending_route_fingerprint").remove("pending_route");
+    }
+
+    static synchronized boolean allowMissingAfterReset(Context context, int blockedCursor, int rejected) {
+        var state = context.getSharedPreferences(STATE, Context.MODE_PRIVATE);
+        int pending = state.getInt("pending_route_sequence", -1);
+        if (blockedCursor != state.getInt("cursor", -1) || pending <= blockedCursor || rejected <= pending
+                || state.getString("pending_route_fingerprint", "").isEmpty()
+                || !java.util.Set.of("notification", "data").contains(state.getString("pending_route", "")))
+            return false;
+        commit(state, state.edit().putInt("manual_release_sequence", pending));
+        return true;
     }
 
     static synchronized boolean requestSkip(Context context, int sequence, String fingerprint, String reason) {

@@ -212,6 +212,21 @@ public class ReleaseDashboardStateTest {
         assertEquals("—", ReleaseDashboardState.reconnectTime(stamp, stamp - 1));
     }
 
+    @Test public void diagnosticSeparatesPendingDeliveryFromRejectedSequence() throws Exception {
+        context.getSharedPreferences(CnSessionService.STATE, 0).edit()
+                .putInt("message_failure_sequence", 1935).commit();
+        context.getSharedPreferences(CnNotificationReceipt.STATE, 0).edit()
+                .putInt("cursor", 1784).putInt("pending_route_sequence", 1785)
+                .putLong("pending_route_at", 123456L).putString("pending_route", "data")
+                .putString("pending_route_fingerprint", "private-marker").commit();
+        var runtime = DiagnosticSnapshot.build(context).getJSONObject("runtime");
+        assertEquals(1935, runtime.getInt("messageFailureSequence"));
+        assertEquals(1785, runtime.getInt("pendingRouteSequence"));
+        assertEquals(123456L, runtime.getLong("pendingRouteAtMs"));
+        assertEquals("data", runtime.getString("pendingRoute"));
+        assertFalse(runtime.toString().contains("private-marker"));
+    }
+
     @Test public void blockedMessageRequiresQueueResetEvenWhenSessionLooksOnline() {
         context.getSharedPreferences(CnSessionService.STATE, 0).edit()
                 .putString("phase", "CONNECTED")

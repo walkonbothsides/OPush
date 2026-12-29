@@ -108,14 +108,7 @@ final class SupportedPushApps {
 
     /** Manifest inspection only: no component is invoked and no SDK submission is inferred. */
     enum CallbackCapability {
-        DISCOVERABLE("检测到启用且导出的接收入口，实际 SDK 注册尚需应用自行发起"),
-        PERMISSION_GATED("检测到接收入口，但有权限限制；不代表可注册"),
-        NON_EXPORTED("检测到接收入口，但未导出；不代表可注册"),
-        DISABLED("检测到接收入口，但当前未启用；不代表可注册"),
-        NOT_DISCOVERED("未发现可见的 SDK 接收入口；可能未声明或不可见");
-
-        final String description;
-        CallbackCapability(String description) { this.description = description; }
+        DISCOVERABLE, PERMISSION_GATED, NON_EXPORTED, DISABLED, NOT_DISCOVERED
     }
 
     static CallbackCapability callbackCapability(Context context, String app) {

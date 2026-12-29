@@ -110,7 +110,7 @@ public class McsEntryServiceTest {
                 .putExtra("callerUid", 12345).putExtra("callingPackage", "synthetic.victim");
         assertEquals(android.app.Service.START_NOT_STICKY, local.onStartCommand(request, 0, 11));
         assertTrue(Shadows.shadowOf(local).isStoppedBySelf());
-        assertTrue(ServiceEventLog.read(local).contains("startService 注册请求"));
+        assertTrue(ServiceEventLog.read(local).contains("收到注册请求  event=SDK_REGISTRATION_STARTED"));
         assertEquals("startService", local.getSharedPreferences("poc_state", 0)
                 .getString("transport", ""));
         assertEquals(android.app.Service.START_NOT_STICKY,

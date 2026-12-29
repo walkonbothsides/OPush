@@ -55,6 +55,15 @@ internal data class CouiPageContentScope(val contentPadding:PaddingValues,val sc
 internal fun Modifier.couiPageScroll(scope:CouiPageContentScope)=scrollEndHaptic().overScrollVertical().nestedScroll(scope.scrollBehavior.nestedScrollConnection).fillMaxSize()
 @Composable internal fun isWideWindow():Boolean { val c=LocalConfiguration.current; return c.screenWidthDp>=840 || (c.screenWidthDp>=600 && c.screenWidthDp>c.screenHeightDp) }
 
+/** Keep the reference 116dp header on full-size phones. Only a genuinely short safe viewport
+ * gets a shorter expanded title band; never subtract the system status bar a second time.
+ * Reserve extra space for scaled title text (notably the custom zero-height status brand). */
+internal fun rootExpandedHeaderHeight(usableHeight:Dp,scaledTitleSize:Dp):Dp{
+    val compactFraction=((680f-usableHeight.value)/160f).coerceIn(0f,1f)
+    val base=(116f-16f*compactFraction).dp
+    val titleFit=(scaledTitleSize.value*1.25f+30f).dp
+    return maxOf(base,titleFit)
+}
 @Composable private fun BrandTitle(title:String,ink:Color,compact:Boolean,scroll:ScrollBehavior){
     val text=buildAnnotatedString {
         append(title)
@@ -89,8 +98,10 @@ internal fun Modifier.couiPageScroll(scope:CouiPageContentScope)=scrollEndHaptic
     topBarSearchState:TopAppBarSearchState?=null,topBarBottomContent:@Composable ()->Unit={},
     topBarActions: @Composable RowScope.() -> Unit = {},
     initialColor:Color?=null,
-    bottomBar:@Composable ()->Unit={},hideDock:Boolean=false,content:@Composable (CouiPageContentScope)->Unit){
-    val scroll=COUIScrollBehavior()
+    bottomBar:@Composable ()->Unit={},hideDock:Boolean=false,snapHeaderOnRelease:Boolean=true,content:@Composable (CouiPageContentScope)->Unit){
+    // Near-fitting detail pages must keep a partially collapsed header where the user stops;
+    // snapping it open again can cover the last action. All other routes retain native snap.
+    val scroll=COUIScrollBehavior(snapAnimationSpec=if(snapHeaderOnRelease)TopAppBarDefaults.SnapAnimationSpec else null)
     val paintedRoute=LocalPaintedRoute.current
     val dockPages=LocalDockPages.current
     val showDock=!hideDock && topBarSearchState?.isActive!=true
@@ -102,7 +113,7 @@ internal fun Modifier.couiPageScroll(scope:CouiPageContentScope)=scrollEndHaptic
     } }
     val wallpaper=LocalColorOsWallpaper.current
     val capture=rememberPageBackdrop()
-    val barColor = if (capture != null) Color.Transparent else background
+    val barColor = if (capture != null || wallpaper != null) Color.Transparent else background
     val glow: (@Composable BoxScope.() -> Unit)? = if (capture != null) {
         {
             TopAppBarGlow(
@@ -125,7 +136,10 @@ internal fun Modifier.couiPageScroll(scope:CouiPageContentScope)=scrollEndHaptic
         }
     }
     val popup=rememberPopupMaterialBlur(capture)
-    Box(modifier.fillMaxSize().background(background)){
+    // Activity owns and consumes system bar/cutout padding. The constraints here therefore
+    // represent the actual safe viewport regardless of OS version or cutout height.
+    BoxWithConstraints(modifier.fillMaxSize().background(background)){
+        val expandedRootHeight=rootExpandedHeaderHeight(maxHeight,with(LocalDensity.current){40.sp.toDp()})
         Scaffold(modifier=Modifier.fillMaxSize(),containerColor=if(wallpaper!=null)Color.Transparent else background,contentWindowInsets=WindowInsets(0,0,0,0),
         topBar={
           // App-bar popup anchors live outside the sampled content layer, but require its providers.
@@ -138,7 +152,7 @@ internal fun Modifier.couiPageScroll(scope:CouiPageContentScope)=scrollEndHaptic
             else{
                 val home=!secondary
                 TopAppBar(title=barTitle,scrollBehavior=scroll,navigationIcon=nav,defaultWindowInsetsPadding=false,
-                    color=barColor,glow=glow,expandedHeight=if(home)116.dp else TopAppBarDefaults.ExpandedHeight,
+                    color=barColor,glow=glow,expandedHeight=if(home)expandedRootHeight else TopAppBarDefaults.ExpandedHeight,
                     largeTitleFontSize=if(home)40.sp else TopAppBarDefaults.largeTitleFontSize(),
                     titlePadding=if(home)24.dp else Dp.Unspecified,largeTitleBottomMargin=if(home)18.dp else Dp.Unspecified,
                     fadeLargeTitleOnCollapse=true,actions=topBarActions,searchState=topBarSearchState,bottomContent={

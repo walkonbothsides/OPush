@@ -65,7 +65,7 @@ record ReleaseLogEvent(String date, String time, String title, String code, Stri
             case "PUSH_MESSAGE_SKIPPED" -> "推送已跳过";
             case "PUSH_MESSAGE_RETRY" -> "推送处理失败";
             case "PUSH_REVOKE_RECEIVED" -> "收到推送撤销消息";
-            default -> summary;
+            default -> ServiceEventLog.eventMessage(code, summary);
         };
         return new ReleaseLogEvent(dated ? stamp.group(1) : "", dated ? stamp.group(2) : "",
                 title, code, app, line, 1);

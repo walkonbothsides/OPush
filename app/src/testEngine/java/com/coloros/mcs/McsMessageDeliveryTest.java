@@ -517,6 +517,49 @@ public class McsMessageDeliveryTest {
         assertEquals(8, base.getSharedPreferences(CnNotificationReceipt.STATE, 0).getInt("cursor", -1));
     }
 
+    @Test public void confirmedGapRecoveryDoesNotAcknowledgeLaterMessageInAdvance() throws Exception {
+        foreground(APP);
+        context.failStart = true;
+        assertThrows(SecurityException.class, () -> receive(2, "4", data(APP, "", 10, condition(),
+                notification(APP, "", "candidate", 9, false, false), false)));
+        context.failStart = false;
+        var state = base.getSharedPreferences(CnNotificationReceipt.STATE, 0);
+        assertFalse(CnNotificationReceipt.allowMissingAfterReset(context, -1, 1));
+        assertFalse(CnNotificationReceipt.allowMissingAfterReset(context, 0, 3));
+        assertTrue(CnNotificationReceipt.allowMissingAfterReset(context, -1, 3));
+        assertEquals(-1, state.getInt("cursor", -1));
+        assertThrows(CnNotificationReceipt.Rejected.class, () -> receive(2, "1",
+                notification(APP, "", "conflict", 11, false, false)));
+        assertEquals(2, state.getInt("pending_route_sequence", -1));
+        assertTrue(receive(4, "1", notification(APP, "", "later", 12, false, false)).posted);
+        assertEquals(4, state.getInt("cursor", -1));
+        assertFalse(state.contains("manual_release_sequence"));
+        assertFalse(state.contains("pending_route_sequence"));
+    }
+
+    @Test public void interruptedDataDeliveryBlocksSupportedNotificationUntilReplay() throws Exception {
+        foreground(APP);
+        context.failStart = true;
+        byte[] first = push(1, "4", data(APP, "", 10, condition(),
+                notification(APP, "", "candidate", 9, false, false), false));
+        assertThrows(SecurityException.class, () -> CnNotificationReceipt.receivePlaintext(context, first, -1));
+        var state = base.getSharedPreferences(CnNotificationReceipt.STATE, 0);
+        assertTrue(state.getLong("pending_route_at", 0L) > 0);
+        context.failStart = false;
+        byte[] later = push(3, "1", notification(APP, "", "later", 12, false, false));
+        var failure = assertThrows(CnNotificationReceipt.Rejected.class,
+                () -> CnNotificationReceipt.receivePlaintext(context, later, -1));
+        assertEquals("MESSAGE_PENDING_GAP", failure.getMessage());
+        assertEquals(3, failure.sequence);
+        assertEquals(1, state.getInt("pending_route_sequence", -1));
+        assertTrue(CnNotificationReceipt.allowMissingAfterReset(context, -1, 3));
+        assertEquals(1, CnNotificationReceipt.receivePlaintext(context, first, -1).cursor);
+        assertFalse(state.contains("manual_release_sequence"));
+        assertFalse(state.contains("pending_route_at"));
+        assertTrue(CnNotificationReceipt.receivePlaintext(context, later, 1).posted);
+        assertEquals(3, state.getInt("cursor", -1));
+    }
+
     @Test public void failedDataDeliveryPinsBranchAcrossForegroundChangeAndReplay() throws Exception {
         foreground(APP); context.failStart = true;
         byte[] wire = push(1, "4", data(APP, "", 10, condition(), notification(APP, "", "candidate", 9, false, false), false));

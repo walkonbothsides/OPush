@@ -4,6 +4,14 @@ import static org.junit.Assert.*;
 import org.junit.Test;
 
 public class ReleaseLogEventTest {
+    @Test public void historicalTitlesUseCurrentWordingWithoutChangingRawRecords() {
+        String source = "12-19 00:05:02  旧标题  event=CALLBACK_DISPATCHED  app=sample.shop";
+        var callback = ReleaseLogEvent.parse(source, false).get(0);
+        assertEquals("系统已受理注册回调", callback.title());
+        assertEquals(source, callback.raw());
+        assertEquals("旧标题", ReleaseLogEvent.parse("旧标题  event=UNKNOWN_EVENT", false).get(0).title());
+    }
+
     @Test public void onlyConsecutiveHeartbeatsOnSameDayAreMerged() {
         String beat = "  收到云端心跳响应  event=SESSION_HEARTBEAT\n";
         String source = "12-18 23:59:00" + beat + "12-19 00:01:00" + beat

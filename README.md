@@ -74,7 +74,7 @@
 
 - [Android Notification Icon Project（ANIP）](https://github.com/BetterAndroid/android-notification-icon-project) 
 - [COUI](https://github.com/suqi8/coui)
-- [OPPO Sans](https://www.coloros.com/article/A00000074/)：应用界面使用 OPPO Sans 字体，随软件保留原授权声明。
+- [OPPO Sans](https://www.coloros.com/article/A00000074/)
 - [Geist-font](https://github.com/vercel/geist-font) 
 - [HMSPush](https://github.com/fei-ke/HMSPush) 
 - [Material Components for Android](https://github.com/material-components/material-components-android) 

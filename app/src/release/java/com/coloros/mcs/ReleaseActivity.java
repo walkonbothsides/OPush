@@ -16,6 +16,7 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
+import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -79,6 +80,7 @@ public final class ReleaseActivity extends androidx.activity.ComponentActivity {
     private boolean appearanceRecreating;
     private ReleaseAppearance.Style renderedStyle;
     private FrameLayout appearanceFrame;
+    private CouiWindowBackdrop couiWindowBackdrop;
     private long appearanceSnapshotToken;
     private final AppearanceStyleMotion styleMotion = new AppearanceStyleMotion();
     private int headerLineGeneration;
@@ -93,10 +95,7 @@ public final class ReleaseActivity extends androidx.activity.ComponentActivity {
     private final java.util.WeakHashMap<View, Boolean> chromeVisibilityTargets =
             new java.util.WeakHashMap<>();
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private final Runnable recreateAfterAppearance = () -> {
-        appearanceRecreatePending = false;
-        recreateWithFade();
-    };
+    private final Runnable recreateAfterAppearance = this::recreateWithAppearanceTransition;
     private final Runnable refreshAfterControlAnimation = this::render;
     private final ExecutorService zygiskWorker = Executors.newSingleThreadExecutor();
     private ZygiskTargetManager.RootRunner moduleRoot = ZygiskTargetManager::runRoot;
@@ -189,12 +188,32 @@ public final class ReleaseActivity extends androidx.activity.ComponentActivity {
 
     private void configureBars() {
         Window window = getWindow();
-        window.setStatusBarColor(ui.GROUND_SOFT);
-        window.setNavigationBarColor(ui.GROUND_SOFT);
+        boolean coui = renderedStyle == ReleaseAppearance.Style.COUI;
+        if (coui) {
+            // The root frame, not the decor or nested COUI TopAppBar, owns safe
+            // area placement. Keep the system bars visible over our background.
+            window.setDecorFitsSystemWindows(false);
+            var params = window.getAttributes();
+            params.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+            window.setAttributes(params);
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+            window.setStatusBarColor(Color.TRANSPARENT);
+            window.setNavigationBarColor(Color.TRANSPARENT);
+            window.setStatusBarContrastEnforced(false);
+            // Android adds the contrast scrim in three-button mode only.
+            window.setNavigationBarContrastEnforced(true);
+        } else {
+            window.setStatusBarColor(ui.GROUND_SOFT);
+            window.setNavigationBarColor(ui.GROUND_SOFT);
+        }
         boolean dark = (getResources().getConfiguration().uiMode
                 & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
                 == android.content.res.Configuration.UI_MODE_NIGHT_YES;
-        if (Build.VERSION.SDK_INT >= 35) {
+        if (coui) {
+            var controller = androidx.core.view.WindowCompat.getInsetsController(window, window.getDecorView());
+            controller.setAppearanceLightStatusBars(!dark);
+            controller.setAppearanceLightNavigationBars(!dark);
+        } else if (Build.VERSION.SDK_INT >= 35) {
             int lightBars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                     | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
             window.getDecorView().getWindowInsetsController().setSystemBarsAppearance(
@@ -221,7 +240,13 @@ public final class ReleaseActivity extends androidx.activity.ComponentActivity {
         recreate();
     }
 
-    private void recreateForStyle() {
+    private void recreateWithAppearanceTransition() {
+        if (!ReleaseUi.motionEnabled(this) || selectedTab != TAB_SETTINGS
+                || settings.page != ReleaseSettings.Page.APPEARANCE) {
+            appearanceRecreatePending = false;
+            recreateWithFade();
+            return;
+        }
         appearanceStyleSwitch = true;
         styleMotion.capture(getWindow(), appearanceFrame, snapshot -> {
             if (!appearanceRecreatePending || !appearanceStyleSwitch || appearanceRecreating
@@ -229,8 +254,7 @@ public final class ReleaseActivity extends androidx.activity.ComponentActivity {
             appearanceRecreatePending = false;
             appearanceRecreating = true;
             if (snapshot != null && ReleaseUi.motionEnabled(this)
-                    && selectedTab == TAB_SETTINGS && settings.page == ReleaseSettings.Page.APPEARANCE
-                    && renderedStyle != ReleaseAppearance.style(this)) {
+                    && selectedTab == TAB_SETTINGS && settings.page == ReleaseSettings.Page.APPEARANCE) {
                 appearanceSnapshotToken = AppearanceStyleMotion.stage(snapshot, ReleaseAppearance.style(this));
                 // Same-Activity recreation restores navigation from the Bundle; the old pixels
                 // cover the new content from its first frame. No separate window animation.
@@ -311,7 +335,12 @@ public final class ReleaseActivity extends androidx.activity.ComponentActivity {
         root.setOrientation(LinearLayout.VERTICAL);
         var windowFrame = new FrameLayout(this);
         appearanceFrame = windowFrame;
-        windowFrame.setBackgroundColor(ui.GROUND_SOFT);
+        if (renderedStyle == ReleaseAppearance.Style.COUI) {
+            couiWindowBackdrop = new CouiWindowBackdrop(CouiWindowBackdrop.defaultColor(this));
+            windowFrame.setBackground(couiWindowBackdrop);
+        } else {
+            windowFrame.setBackgroundColor(ui.GROUND_SOFT);
+        }
         windowFrame.addView(root, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         createHeader();
@@ -378,8 +407,17 @@ public final class ReleaseActivity extends androidx.activity.ComponentActivity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
+    // Use the actual Compose scheme, including future COUI palette changes,
+    // rather than painting system bars in the legacy View theme.
+    void setCouiWindowBackground(int color) {
+        if (couiWindowBackdrop != null) couiWindowBackdrop.setPageColor(color);
+    }
+
     private void applyInsets(FrameLayout windowFrame) {
         windowFrame.setOnApplyWindowInsetsListener((view, insets) -> {
+            if (couiWindowBackdrop != null) {
+                return CouiWindowBackdrop.applySafeArea(windowFrame, insets);
+            }
             int top, bottom;
             if (Build.VERSION.SDK_INT >= 30) {
                 var bars = insets.getInsets(WindowInsets.Type.systemBars());
@@ -1360,17 +1398,12 @@ public final class ReleaseActivity extends androidx.activity.ComponentActivity {
 
     private void requestClientReregistration(ReleaseDashboardState.Client client) {
         confirmAction("请求重新注册？",
-                "只记录重注册请求并尝试打开应用，不代表 SDK 已提交注册。"
-                        + (android.os.Build.VERSION.SDK_INT >= 34
-                        ? "Android 14 及以上无法由 OPush 重启其他应用。"
-                        : "系统不保证会重新启动应用进程。")
-                        + "若应用未自行发起注册，请在系统应用信息中强行停止该应用，再手动打开并启用推送。"
-                        + "应用实际发起注册时才处理旧登记，不提前清除登记、通知或应用自身数据。", "继续", () -> {
+                "将尝试打开应用并请求重新注册。若未生效，请强行停止应用后重新打开，并启用推送。", "继续", () -> {
             try {
                 var outcome = ReleaseClientControls.requestReregistration(this, client);
                 toast(outcome == ReleaseClientControls.ReregistrationOutcome.LAUNCHED
-                        ? "已记录请求并打开应用；等待实际 SDK 注册"
-                        : "已记录请求，但无法打开应用；请手动打开");
+                        ? "已打开应用，等待重新注册"
+                        : "无法打开应用，请手动打开");
             } catch (Exception failure) {
                 toast("操作失败：" + failure.getClass().getSimpleName());
             }
@@ -1383,8 +1416,8 @@ public final class ReleaseActivity extends androidx.activity.ComponentActivity {
                 "将跳过当前无法处理的消息，并从下一条继续。可能丢失该条消息；"
                         + "应用登记、通知设置和已有通知不受影响。", "重置", () -> {
             try {
-                ReleaseServiceController.resetMessageQueue(this);
-                toast("消息队列已重置");
+                toast(ReleaseServiceController.resetMessageQueue(this)
+                        ? "消息队列已重置" : "重置失败：无法安全跳过当前消息");
             } catch (Exception failure) {
                 toast("重置失败：" + failure.getClass().getSimpleName());
             }
@@ -1500,13 +1533,8 @@ public final class ReleaseActivity extends androidx.activity.ComponentActivity {
             if (appearanceRecreating || appearanceStyleSwitch) return;
             appearanceRecreatePending = true;
             handler.removeCallbacks(recreateAfterAppearance);
-            if (renderedStyle != ReleaseAppearance.style(ReleaseActivity.this)
-                    && ReleaseUi.motionEnabled(ReleaseActivity.this)
-                    && selectedTab == TAB_SETTINGS && settings.page == ReleaseSettings.Page.APPEARANCE) {
-                recreateForStyle();
-                return;
-            }
-            if (ReleaseUi.motionEnabled(ReleaseActivity.this)) {
+            if (renderedStyle == ReleaseAppearance.style(ReleaseActivity.this)
+                    && ReleaseUi.motionEnabled(ReleaseActivity.this)) {
                 handler.postDelayed(recreateAfterAppearance, appearanceRecreateDelay());
             } else {
                 recreateAfterAppearance.run();
