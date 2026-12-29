@@ -2,7 +2,7 @@
 .gradle/
 .kotlin/
 local.properties
-real-sdk-probe/libs/*.aar
+tools/real-sdk-probe/libs/*.aar
 
 **/*.aar
 **/*.apk

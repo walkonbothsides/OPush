@@ -121,7 +121,7 @@ public class NotificationClickIntentTest {
     @Test public void malformedMissingAndUnexportedTargetsFallBackWithoutUnsafeData() throws Exception {
         var m = message(4); m.clickActionActivity = APP + ".Missing";
         assertEquals(APP + ".Home", NotificationClickIntent.resolve(c, m).getComponent().getClassName());
-        assertTrue(ServiceEventLog.read(c).contains("通知跳转目标不可用"));
+        assertTrue(ServiceEventLog.read(c).contains("跳转目标不可用，改为打开应用首页"));
         var privateActivity = route(APP, "Private", new Intent("example.PRIVATE").setPackage(APP));
         privateActivity.exported = false; privateActivity.applicationInfo.uid = android.os.Process.myUid() + 1;
         m.clickActionActivity = APP + ".Private";

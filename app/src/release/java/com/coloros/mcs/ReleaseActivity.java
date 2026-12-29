@@ -64,16 +64,8 @@ public final class ReleaseActivity extends androidx.activity.ComponentActivity {
     private LinearLayout content;
     private ConsoleNav composeNav;
     private LinearLayout navigationContainer;
-    private LinearLayout connectionLine;
-    private View settingsBack;
     private String appQuery = "";
     private ScrollView scroll;
-    private TextView headerStatus;
-    private TextView headerDot;
-    private TextView navigationStatusGlyph;
-    private TextView pageTitle;
-    private TextView statusHeadline;
-    private org.tiqian.android.view.CjkTextView statusDescription;
     private boolean suppressingDelegationToggle;
     private boolean appearanceRecreatePending;
     private boolean appearanceStyleSwitch;
@@ -83,7 +75,6 @@ public final class ReleaseActivity extends androidx.activity.ComponentActivity {
     private CouiWindowBackdrop couiWindowBackdrop;
     private long appearanceSnapshotToken;
     private final AppearanceStyleMotion styleMotion = new AppearanceStyleMotion();
-    private int headerLineGeneration;
     private static final android.view.animation.Interpolator SETTINGS_EASING =
             new android.view.animation.PathInterpolator(.28f, .08f, .26f, 1f);
     private final java.util.WeakHashMap<TextView, Integer> headerLineGenerations =
@@ -781,40 +772,6 @@ public final class ReleaseActivity extends androidx.activity.ComponentActivity {
         };
         androidx.core.view.OneShotPreDrawListener.add(incoming,start);
     }
-    private void setHeaderLine(TextView view, CharSequence value) {
-        if (view == null) return;
-        CharSequence pending = headerLineTargets.get(view);
-        if (value.toString().contentEquals(pending != null ? pending : view.getText())) return;
-        headerLineTargets.put(view, value);
-        if (!ReleaseUi.motionEnabled(this)) {
-            view.animate().cancel();
-            view.setAlpha(1f);
-            view.setTranslationX(0f);
-            view.setText(value);
-            return;
-        }
-        int generation = ++headerLineGeneration;
-        headerLineGenerations.put(view, generation);
-        view.animate().cancel();
-        if (view.getAlpha() <= .01f) {
-            view.setText(value);
-            view.animate().alpha(1f).translationX(0f)
-                    .setDuration(ReleaseUi.MOTION_TEXT_IN_MS)
-                    .setInterpolator(ReleaseUi.STANDARD_EASING).start();
-            return;
-        }
-        view.animate().alpha(0f)
-                .setDuration(ReleaseUi.MOTION_TEXT_OUT_MS)
-                .setInterpolator(ReleaseUi.STANDARD_EASING).withEndAction(() -> {
-            Integer current = headerLineGenerations.get(view);
-            if (current == null || current.intValue() != generation) return;
-            view.setText(value);
-            view.animate().alpha(1f).setDuration(ReleaseUi.MOTION_TEXT_IN_MS)
-                    .translationX(0f)
-                    .setInterpolator(ReleaseUi.STANDARD_EASING).start();
-        }).start();
-    }
-
     private void replacePage(int direction, int finalScroll, boolean tabChange) {
         // A full Compose route already owns its header, body, insets, scroll and transition.
         // Do not inflate or animate an invisible second pair of View hierarchies underneath it.
@@ -1460,7 +1417,6 @@ public final class ReleaseActivity extends androidx.activity.ComponentActivity {
         styleMotion.cancel();
         settingsTouchActive = false;
         refreshDeferredByTouch = false;
-        settings.finishRegionMotion();
         handler.removeCallbacks(refresh);
         handler.removeCallbacks(refreshAfterControlAnimation);
         if (appearanceRecreatePending)

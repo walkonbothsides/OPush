@@ -4,7 +4,6 @@ import android.animation.ValueAnimator;
 import android.app.Dialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
-import android.content.Context;
 import android.graphics.Color;
 import android.graphics.Canvas;
 import android.graphics.Paint;
@@ -46,7 +45,6 @@ final class ReleaseLogs {
     private boolean merged;
     private boolean pending;
     private List<?> diagnosticValues = List.of();
-    private LinearLayout diagnosticHost;
     private final Map<String, DiagnosticCard> diagnosticCards = new HashMap<>();
     private String query = "";
     private int filter;
@@ -224,7 +222,6 @@ final class ReleaseLogs {
         if (sections != null) sections.frame(diagnostics ? 1f : 0f, true);
         sectionSelector = null;
         sections = null;
-        diagnosticHost = null;
         diagnosticCards.clear();
         resetTimelinePending = false;
         list = null;
@@ -371,14 +368,6 @@ final class ReleaseLogs {
                 this::copy, this::label);
     }
 
-    private void ensureSection(SectionDeck deck) {
-        if (diagnostics) {
-            if (deck.diagnosticBody.getChildCount() == 0) showDiagnostics(deck.diagnosticBody);
-        } else if (list == null) {
-            showTimeline(deck.timeline);
-        }
-    }
-
     /** A single viewport for the two live panes. Only the selector drives its motion. */
     private final class SectionDeck extends FrameLayout {
         final LinearLayout timeline = ui.vertical();
@@ -468,70 +457,6 @@ final class ReleaseLogs {
         @Override public boolean onTouchEvent(android.view.MotionEvent event) {
             return transitioning || super.onTouchEvent(event);
         }
-    }
-
-    private void showTimeline(LinearLayout content) {
-        filters = ui.horizontal();
-        for (int index = 0; index < FILTERS.length; index++) {
-            int choice = index;
-            var chip = ui.segmentedButton(FILTERS[index], index == filter);
-            chip.setMinHeight(dp(36));
-            chip.setPadding(0, 0, 0, 0);
-            chip.setTextSize(13);
-            chip.setOnClickListener(view -> {
-                if (filter == choice) return;
-                int direction = Integer.compare(choice, filter);
-                filter = choice;
-                applyFilters(true);
-                enter(visible.isEmpty() ? empty : list, direction);
-            });
-            var params = ui.weight(1);
-            if (index > 0) params.leftMargin = dp(6);
-            filters.addView(chip, params);
-        }
-        content.addView(ui.gap(14));
-        content.addView(filters, ui.matchWrap());
-        content.addView(ui.gap(14));
-        var frame = new FrameLayout(activity);
-        frame.setBackground(ui.round(Color.TRANSPARENT, dp(22), Color.TRANSPARENT, 0));
-        frame.setClipToOutline(true);
-        list = new ListView(activity);
-        list.setDivider(null);
-        list.setVerticalScrollBarEnabled(false);
-        list.setSelector(new ColorDrawable(Color.TRANSPARENT));
-        adapter = new Timeline();
-        list.setAdapter(adapter);
-        frame.addView(list, new FrameLayout.LayoutParams(-1, -1));
-        empty = ui.muted("");
-        empty.setGravity(Gravity.CENTER);
-        frame.addView(empty, new FrameLayout.LayoutParams(-1, -1));
-        latest = ui.iconAction("↑");
-        latest.setContentDescription("返回最新");
-        latest.setBackground(ui.pill(ui.ACTIVE));
-        latest.setElevation(dp(3));
-        latest.setVisibility(View.GONE);
-        latest.setOnClickListener(view -> {
-            opened = null;
-            applyFilters(true);
-        });
-        var corner = new FrameLayout.LayoutParams(dp(44), dp(44), Gravity.BOTTOM | Gravity.END);
-        corner.setMargins(0, 0, dp(12), dp(12));
-        frame.addView(latest, corner);
-        list.setOnScrollListener(new android.widget.AbsListView.OnScrollListener() {
-            public void onScrollStateChanged(android.widget.AbsListView view, int mode) { }
-            public void onScroll(android.widget.AbsListView view, int first, int count, int total) {
-                if (view != list || count == 0) return;
-                latest.setVisibility(first > 0 || pending ? View.VISIBLE : View.GONE);
-            }
-        });
-        var surface = new ReleaseStoneLayout(activity, ui.density);
-        surface.addView(frame, new LinearLayout.LayoutParams(-1, -1));
-        content.addView(surface, new LinearLayout.LayoutParams(-1, 0, 1));
-        updateEvents();
-        boolean reset = resetTimelinePending;
-        applyFilters(reset);
-        if (!reset && (position > 0 || offset != 0)) list.setSelectionFromTop(position, offset);
-        position = offset = 0;
     }
 
     private String label(String name) {

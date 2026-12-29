@@ -17,7 +17,11 @@ if (!file('vendor/build.gradle').isFile()) {
 }
 include ':app', ':vendor', ':client-probe'
 include ':stdid-provider', ':openid-provider'
+project(':stdid-provider').projectDir = file('tools/stdid-provider')
+project(':openid-provider').projectDir = file('tools/openid-provider')
+project(':client-probe').projectDir = file('tools/client-probe')
 // Optional REAL Heytap SDK test. Include only when the developer supplies an authorized AAR.
-if (file('real-sdk-probe/libs/heytap-push.aar').exists()) {
+if (file('tools/real-sdk-probe/libs/heytap-push.aar').exists()) {
     include ':real-sdk-probe'
+    project(':real-sdk-probe').projectDir = file('tools/real-sdk-probe')
 }

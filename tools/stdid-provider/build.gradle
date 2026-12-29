@@ -1,8 +1,9 @@
 plugins { id 'com.android.application' }
 android {
-    namespace 'com.coloros.mcs.openidprovider'
+    buildToolsVersion '36.1.0'
+    namespace 'com.coloros.mcs.stdidprovider'
     compileSdk 35
-    defaultConfig { applicationId 'com.heytap.openid'; minSdk 26; targetSdk 35; versionCode 1; versionName '0.1.0' }
+    defaultConfig { applicationId 'com.oplus.stdid'; minSdk 26; targetSdk 35; versionCode 1; versionName '0.1.0' }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     buildTypes { release { signingConfig signingConfigs.debug; debuggable false } }
     sourceSets.main.java.srcDirs += [rootProject.file('identifier-shared/src')]
