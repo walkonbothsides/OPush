@@ -144,7 +144,9 @@ internal class ConsoleAdvanced(private val context:Context, private val save:jav
                     Group{item{SwitchPreference(title=stringResource(R.string.c17_delegate),checked=s.delegation,
                         enabled=android.os.Build.VERSION.SDK_INT>=29,onCheckedChange={toggle.accept(it)},
                         summary=stringResource(R.string.release_notification_delegation_description),
-                        modifier=Modifier.semantics{if(s.status.isNotEmpty())stateDescription=s.status})}}}
+                        modifier=Modifier.semantics{if(s.status.isNotEmpty())stateDescription=s.status})}
+                        item { ThawSettings(context, true) }
+                    }}
                 item(key="module"){PreferenceCategory(title=stringResource(R.string.c17_module_group))
                     Group(modifier=Modifier.testTag("coui-module-controls")){
                         item{ArrowPreference(title=stringResource(R.string.c17_device_model),summary=s.model.ifBlank{null},
@@ -167,6 +169,8 @@ internal class ConsoleAdvanced(private val context:Context, private val save:jav
                 Box(Modifier.semantics{if(s.status.isNotEmpty())stateDescription=s.status}){
                     ClassicDelegationSwitch(s.delegation,android.os.Build.VERSION.SDK_INT>=29){toggle.accept(it)}
                 }
+                ConsoleDivider()
+                ThawSettings(context, false)
             }
             Column{
                 Box(Modifier.padding(start=18.dp)){
@@ -187,7 +191,30 @@ internal class ConsoleAdvanced(private val context:Context, private val save:jav
 }
 
 
-/** The Classic row explains what delegation does; only the separate, accessible switch changes it. */
+@Composable private fun ThawSettings(context: Context, native: Boolean) {
+    var enabled by remember { mutableStateOf(NotificationThaw.enabled(context)) }
+    val change: (Boolean) -> Unit = { value ->
+        NotificationThaw.setEnabled(context, value)
+        enabled = value
+    }
+    val title = stringResource(R.string.thaw_title)
+    val summary = stringResource(R.string.thaw_summary)
+    Column {
+        if (native) {
+            SwitchPreference(title = title, summary = summary, checked = enabled, onCheckedChange = change)
+        } else {
+            Row(Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).padding(vertical = 9.dp)) {
+                    ConsoleText(title, 17, weight = FontWeight.Bold)
+                    ConsoleText(summary, 13, Modifier.padding(top = 4.dp, end = 6.dp), color = muted)
+                }
+                ClassicSwitch(enabled, true, title, change)
+            }
+        }
+    }
+}
+
 @Composable private fun ClassicDelegationSwitch(value:Boolean, enabled:Boolean, action:(Boolean)->Unit) {
     val hint=stringResource(R.string.release_notification_delegation_description)
     Row(Modifier.fillMaxWidth().alpha(if(enabled)1f else .45f).heightIn(min=56.dp),
@@ -200,11 +227,16 @@ internal class ConsoleAdvanced(private val context:Context, private val save:jav
             Spacer(Modifier.height(4.dp)); ConsoleText(hint,13,color=muted)
         }
         Spacer(Modifier.width(6.dp))
+        ClassicSwitch(value, enabled, "通知委托（Root）", action)
+    }
+}
+
+@Composable private fun ClassicSwitch(value:Boolean, enabled:Boolean, label:String, action:(Boolean)->Unit) {
         val shift by animateDpAsState(if(value)24.dp else 4.dp,tween(if(ReleaseUi.motionEnabled(androidx.compose.ui.platform.LocalContext.current))250 else 0),label="delegation switch")
         val shape=RoundedCornerShape(24.dp)
         Box(Modifier.sizeIn(minWidth=52.dp,minHeight=48.dp).clip(shape)
             .toggleable(value,enabled=enabled,role=Role.Switch,onValueChange=action)
-            .semantics { contentDescription="通知委托（Root）" },
+            .semantics { contentDescription=label },
             contentAlignment=Alignment.Center) {
             Box(Modifier.size(52.dp,32.dp).background(if(value)ink else androidx.compose.ui.res.colorResource(R.color.opush_stone_sunk),shape)
                 .border(1.dp,androidx.compose.ui.res.colorResource(R.color.opush_stone_edge),shape),
@@ -212,5 +244,4 @@ internal class ConsoleAdvanced(private val context:Context, private val save:jav
                 Spacer(Modifier.offset(x=shift).size(24.dp).background(androidx.compose.ui.res.colorResource(R.color.opush_surface),shape))
             }
         }
-    }
 }

@@ -24,6 +24,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import rikka.shizuku.Shizuku
 
 /**
  * Small typed forms share one renderer for both styles. Values and intent handlers come from
@@ -64,7 +65,8 @@ internal class ConsoleForm(private val context:Context) {
                     }}
                 } else model.blocks.forEachIndexed{index,g->item(key=index){
                     if(g.heading.isNotEmpty())PreferenceCategory(title=g.heading)
-                    Group{ g.cells.forEachIndexed{n,c->item(key=n){
+                    Group{ g.cells.forEachIndexed{n,cell->item(key=n){
+                        val c = if (cell.kind == "shizuku") shizukuPermission() else cell
                         when(c.kind){
                             "iconUpdate" -> IconUpdate(c, stackDetails)
                             "iconProxy"->if (stackDetails) ArrowPreference(title=c.name,summary=c.detail,onClick={proxySaved=c.action})
@@ -165,7 +167,8 @@ internal class ConsoleForm(private val context:Context) {
                     Spacer(Modifier.height(8.dp))
                 }
                 ConsoleCard(Modifier.fillMaxWidth(),PaddingValues(horizontal=18.dp,vertical=6.dp)){
-                    g.cells.forEachIndexed{i,c->
+                    g.cells.forEachIndexed{i,cell->
+                        val c = if (cell.kind == "shizuku") shizukuPermission() else cell
                         if(i>0 && c.kind !in setOf("note","action") && g.cells[i-1].kind!="section") ConsoleDivider()
                         when(c.kind){
                             "section" -> { Spacer(Modifier.height(14.dp));ConsoleText(c.name,13,Modifier.semantics{heading()},color=muted,weight=FontWeight.Medium);Spacer(Modifier.height(12.dp)) }
@@ -191,7 +194,41 @@ internal class ConsoleForm(private val context:Context) {
             }}
         }
     }
+    @Composable private fun shizukuPermission(): Cell {
+        var granted by remember { mutableStateOf(NotificationThaw.authorized()) }
+        val requestCode = 4101
+        DisposableEffect(context) {
+            val result = Shizuku.OnRequestPermissionResultListener { code, _ ->
+                if (code == requestCode) granted = NotificationThaw.authorized()
+            }
+            val received = Shizuku.OnBinderReceivedListener { granted = NotificationThaw.authorized() }
+            val died = Shizuku.OnBinderDeadListener { granted = false }
+            Shizuku.addRequestPermissionResultListener(result)
+            Shizuku.addBinderReceivedListenerSticky(received)
+            Shizuku.addBinderDeadListener(died)
+            onDispose {
+                Shizuku.removeRequestPermissionResultListener(result)
+                Shizuku.removeBinderReceivedListener(received)
+                Shizuku.removeBinderDeadListener(died)
+            }
+        }
+        val request: () -> Unit = {
+            val sent = runCatching {
+                if (!Shizuku.pingBinder() || Shizuku.shouldShowRequestPermissionRationale()) false
+                else {
+                    Shizuku.requestPermission(requestCode)
+                    true
+                }
+            }.getOrDefault(false)
+            if (!sent) android.widget.Toast.makeText(context, R.string.thaw_unavailable, android.widget.Toast.LENGTH_LONG).show()
+        }
+        val title = context.getString(R.string.thaw_permission)
+        return if (granted) field(title, context.getString(R.string.thaw_granted))
+        else link(title, context.getString(R.string.thaw_grant), true, request)
+    }
+
     companion object{
+        @JvmStatic fun shizuku() = Cell("shizuku", "", "", true, null)
         @JvmStatic fun iconUpdate(title: String, state: ReleaseDashboardState, refresh: Runnable): Cell {
             val today = LocalDate.now()
             fun timestamp(millis: Long): String {

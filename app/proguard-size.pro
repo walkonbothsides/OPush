@@ -7,3 +7,4 @@
 -keep class com.heytap.mcs.** { *; }
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
 -keep class com.heytap.openid.** { *; }
+-keep class com.coloros.mcs.EnableAppService { public <init>(); *; }

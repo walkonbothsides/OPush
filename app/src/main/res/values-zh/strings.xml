@@ -1,5 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="thaw_title">点击通知解冻应用</string>
+    <string name="thaw_summary">解冻后保持启用。需要 Root 或 Shizuku 权限。</string>
+    <string name="thaw_permission">Shizuku 权限</string>
+    <string name="thaw_grant">授权</string>
+    <string name="thaw_granted">已授权</string>
+    <string name="thaw_failed">无法解冻应用，请检查 Root 或 Shizuku 权限。</string>
+    <string name="thaw_unavailable">请启动 Shizuku，在「已授权应用」中允许 OPush。</string>
     <string name="poc_intro">OPPO MCS 兼容性验证\n此页面用于 IPC 兼容性测试，不包含云端连接、注册 ID 或消息投递。\n</string>
     <string name="poc_start">启动兼容性服务</string>
     <string name="poc_stop">停止兼容性服务</string>

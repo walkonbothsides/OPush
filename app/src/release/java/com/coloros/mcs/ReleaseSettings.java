@@ -262,7 +262,9 @@ final class ReleaseSettings {
                     ()->activity.startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,activity.getPackageName()))),
                     ConsoleForm.link("电池优化",state.batteryExempt ? "不受限制" : "受限制",true,
                     ()->activity.startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)))),
-                ConsoleForm.block("扩展权限", ConsoleForm.link("Root 权限",status,!checkingRoot,this::checkRootAccess)));
+                ConsoleForm.block("扩展权限",
+                        ConsoleForm.link("Root 权限",status,!checkingRoot,this::checkRootAccess),
+                        ConsoleForm.shizuku()));
     }
 
     private void checkRootAccess() {

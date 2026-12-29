@@ -1,5 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="thaw_title">Unfreeze apps on notification tap</string>
+    <string name="thaw_summary">Apps stay enabled. Requires root or Shizuku permission.</string>
+    <string name="thaw_permission">Shizuku permission</string>
+    <string name="thaw_grant">Authorize</string>
+    <string name="thaw_granted">Authorized</string>
+    <string name="thaw_failed">Could not enable the app. Check root or Shizuku permission.</string>
+    <string name="thaw_unavailable">Start Shizuku and allow OPush in Authorized applications.</string>
     <string name="opush_name" translatable="false">OPush</string>
     <string name="poc_intro">OPPO MCS compatibility PoC\nThis is NOT a push client: no cloud connection, registration ID or message delivery.\n</string>
     <string name="poc_start">Start compatibility service</string>

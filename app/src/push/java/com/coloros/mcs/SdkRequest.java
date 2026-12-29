@@ -57,6 +57,10 @@ final class SdkRequest {
     }
 
     String signer(Context context) throws Exception {
+        return signer(context, app);
+    }
+
+    static String signer(Context context, String app) throws Exception {
         var info = context.getPackageManager().getPackageInfo(app, PackageManager.GET_SIGNATURES);
         if (info.signatures == null || info.signatures.length == 0) throw new SecurityException("SIGNER");
         java.util.ArrayList<String> values = new java.util.ArrayList<>();

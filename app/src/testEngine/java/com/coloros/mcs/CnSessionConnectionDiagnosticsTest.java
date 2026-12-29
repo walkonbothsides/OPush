@@ -6,6 +6,13 @@ import java.net.ProtocolException;
 import org.junit.Test;
 
 public class CnSessionConnectionDiagnosticsTest {
+    @Test public void undecodablePublishesHaveStableDistinctRetryIdentities() throws Exception {
+        String first = CnSessionConnection.failureFingerprint(2, new byte[]{1, 2});
+        assertEquals(first, CnSessionConnection.failureFingerprint(2, new byte[]{1, 2}));
+        org.junit.Assert.assertNotEquals(first, CnSessionConnection.failureFingerprint(2, new byte[]{1, 3}));
+        org.junit.Assert.assertNotEquals(first, CnSessionConnection.failureFingerprint(3, new byte[]{1, 2}));
+    }
+
     @Test public void publishDecryptKeepsTheSpecificProtocolCode() {
         assertEquals("PUSH_PROTO_UNSUPPORTED_VARIANT", CnSessionConnection.protocolFailureCode(
                 new ProtocolException("PUSH_PROTO_UNSUPPORTED_VARIANT"), "PUBLISH_DECRYPT"));

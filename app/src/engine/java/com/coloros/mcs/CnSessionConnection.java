@@ -56,6 +56,7 @@ final class CnSessionConnection {
         int pingWrites = 0, pingResponses = 0, controlCount = 0;
         int ignoredChannelPublishes = 0, controlPublishAcks = 0;
         int publishChannel = -1, publishType = -1, publishLength = -1, publishCursor = -1;
+        String failedPublish = "";
         boolean publishReceived = false;
         boolean decrypted = false, payloadInspected = false;
         int envelopeMessages = 0, skippedEnvelopeItems = 0, skippedMessages = 0;
@@ -257,10 +258,16 @@ final class CnSessionConnection {
                                 result = "CN_SESSION_PUBLISH_OBSERVED";
                                 stage = "PUBLISH_DECRYPT";
                                 payloadInspected = true;
-                                var inspection = McsDownlinkInspection.inspect(current.key, inbound.publish.payload,
-                                        SdkRegistrationResearch.CLIENT,
-                                        context.getSharedPreferences("app_registration_state", Context.MODE_PRIVATE)
-                                                .getString("registration_id", ""));
+                                McsDownlinkInspection inspection;
+                                try {
+                                    inspection = McsDownlinkInspection.inspect(current.key, inbound.publish.payload,
+                                            SdkRegistrationResearch.CLIENT,
+                                            context.getSharedPreferences("app_registration_state", Context.MODE_PRIVATE)
+                                                    .getString("registration_id", ""));
+                                } catch (Exception invalid) {
+                                    failedPublish = failureFingerprint(publishType, inbound.publish.payload);
+                                    throw invalid;
+                                }
                                 decrypted = true;
                                 envelopeMessages = inspection.messages;
                                 skippedEnvelopeItems = inspection.skippedVariants;
@@ -379,7 +386,7 @@ final class CnSessionConnection {
                     retryable = true;
                 } else if (publishReceived && "PUBLISH_DECRYPT".equals(stage)) {
                     String reason = protocolFailureCode(cause, stage);
-                    messageFailure = new MessageFailure(-1, publishCursor, reason, "", "",
+                    messageFailure = new MessageFailure(-1, publishCursor, reason, "", failedPublish,
                             publishChannel, publishType, publishLength,
                             publishLength >= 0 && publishLength % 16 == 0);
                     retryable = true;
@@ -464,6 +471,11 @@ final class CnSessionConnection {
                     .putBoolean("message_body_exported_or_logged", false).commit();
         }
         return new Outcome(retryable, pingResponses, control.reason(), messageFailure);
+    }
+
+    static String failureFingerprint(int type, byte[] payload) throws java.security.NoSuchAlgorithmException {
+        byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(payload);
+        return type + ":" + McsSessionMaterial.hex(digest, false);
     }
 
     static String protocolFailureCode(Throwable error, String stage) {

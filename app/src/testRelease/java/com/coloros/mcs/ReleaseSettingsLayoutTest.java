@@ -41,7 +41,8 @@ public class ReleaseSettingsLayoutTest {
             assertEquals(1,count(root,"推送服务"));
             go(root,"设备与权限");
             show(root,"服务必需","基础权限","扩展权限","Root 权限","未检查","电池优化","通知权限");
-            hide(root,"推送服务","通知委托");
+            order(root,"Root 权限","Shizuku 权限");
+            hide(root,"推送服务","通知委托","点击通知解冻应用");
             float headingSize=LegacySettingsProbe.textSize(root,"扩展权限");
             long headingColor=LegacySettingsProbe.textColor(root,"扩展权限");
             int headingWeight=LegacySettingsProbe.textWeight(root,"扩展权限");
@@ -54,7 +55,8 @@ public class ReleaseSettingsLayoutTest {
             go(root,"设备登记");show(root,"连接区域");
             activity.onBackPressed();show(root,"通知权限");
             activity.onBackPressed();go(root,"高级设置");
-            show(root,"通知委托","Root","Zygisk 目标应用");assertAdvancedGroups(root);
+            show(root,"通知委托","Root","点击通知解冻应用","Zygisk 目标应用");assertAdvancedGroups(root);
+            hide(root,"Shizuku 权限");
             assertEquals(headingSize,LegacySettingsProbe.textSize(root,"Zygisk 辅助模块"),.01f);
             assertEquals(headingColor,LegacySettingsProbe.textColor(root,"Zygisk 辅助模块"));
             assertEquals(headingWeight,LegacySettingsProbe.textWeight(root,"Zygisk 辅助模块"));

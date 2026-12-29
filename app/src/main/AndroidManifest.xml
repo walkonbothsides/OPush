@@ -18,6 +18,10 @@
         android:fullBackupContent="@xml/backup_rules"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:theme="@style/Theme.OPlusPush">
+        <provider android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:enabled="true" android:exported="true"
+            android:multiprocess="false" android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
         <meta-data android:name="supportOpenPush" android:value="true" />
         <meta-data android:name="supportLiquidDownload" android:value="true" />
         <!-- The SDK requires an exported Binder endpoint. LiquidService verifies Binder UID against the requested package. -->

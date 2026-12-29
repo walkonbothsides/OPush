@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.net.Uri;
 import java.nio.charset.StandardCharsets;
@@ -35,6 +36,7 @@ public class NotificationClickIntentTest {
     }
     void install(String app) {
         var p = new PackageInfo(); p.packageName = app;
+        p.signatures = new android.content.pm.Signature[]{new android.content.pm.Signature("abcd")};
         p.applicationInfo = new ApplicationInfo(); p.applicationInfo.packageName = app;
         p.applicationInfo.uid = android.os.Process.myUid() + 1; p.applicationInfo.enabled = true;
         Shadows.shadowOf(c.getPackageManager()).installPackage(p);
@@ -104,6 +106,52 @@ public class NotificationClickIntentTest {
         assertEquals("42", Shadows.shadowOf(old).getSavedIntent().getStringExtra("id"));
         assertEquals("43", Shadows.shadowOf(replacement).getSavedIntent().getStringExtra("id"));
     }
+    @Test public void disabledAppStaysDisabledUntilClickAndOptOutCancelsThaw() throws Exception {
+        var packages = c.getPackageManager();
+        packages.setApplicationEnabledSetting(APP, PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER, 0);
+        assertFalse(NotificationThaw.enabled(c));
+        NotificationThaw.setEnabled(c, true);
+        var detail = message(4);
+        detail.clickActionActivity = APP + ".Detail";
+        var pending = NotificationClickIntent.create(c, detail, "frozen", 12);
+        assertNotNull(pending);
+        Intent carrier = Shadows.shadowOf(pending).getSavedIntent();
+        assertEquals(NotificationClickRelayActivity.class.getName(), carrier.getComponent().getClassName());
+        Intent target = carrier.getParcelableExtra(NotificationClickRelayActivity.EXTRA_TARGET_INTENT);
+        assertEquals(APP + ".Detail", target.getComponent().getClassName());
+        assertEquals("42", target.getStringExtra("id"));
+        assertTrue(NotificationThaw.disabled(c, APP));
+        int uid = carrier.getIntExtra(NotificationClickRelayActivity.EXTRA_UID, -1);
+        assertEquals(packages.getPackageUid(APP, 0), uid);
+        NotificationThaw.setEnabled(c, false);
+        String signer = carrier.getStringExtra(NotificationClickRelayActivity.EXTRA_SIGNER);
+        assertEquals(SdkRequest.signer(c, APP), signer);
+        assertFalse(NotificationThaw.enable(c, APP, "", uid, signer));
+        assertTrue(NotificationThaw.disabled(c, APP));
+    }
+
+    @Test public void enabledTargetStillRequiresMatchingUidAndSigner() throws Exception {
+        int uid = c.getPackageManager().getPackageUid(APP, 0);
+        String signer = SdkRequest.signer(c, APP);
+        assertFalse(NotificationThaw.enable(c, APP, "", uid + 1, signer));
+        assertFalse(NotificationThaw.enable(c, APP, "", uid, "old-signer"));
+        assertTrue(NotificationThaw.enable(c, APP, "", uid, signer));
+    }
+
+    @Test public void disabledActivityAndLauncherAliasAreSkippedDuringThaw() throws Exception {
+        NotificationThaw.setEnabled(c, true);
+        var packages = c.getPackageManager();
+        route(APP, "Alternative", new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(APP));
+        packages.setApplicationEnabledSetting(APP, PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER, 0);
+        for (String name : new String[]{"Detail", "Home"}) {
+            packages.setComponentEnabledSetting(new ComponentName(APP, APP + "." + name),
+                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP);
+        }
+        var detail = message(4);
+        detail.clickActionActivity = APP + ".Detail";
+        assertEquals(APP + ".Alternative", NotificationClickIntent.resolve(c, detail).getComponent().getClassName());
+    }
+
     @Test public void relayCarrierKeepsResolvedTargetAndExtras() throws Exception {
         var m = message(0);
         var direct = NotificationClickIntent.create(c, m, "direct", 11,
